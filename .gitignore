@@ -44,3 +44,7 @@ data/*.json
 data/leagues/
 # live draft sync state (src/api/draft_live.py); draft_token.txt is covered by data/*.txt
 data/draft_live/
+# SQLite runtime files (WAL/shared-memory) and manual DB backups
+*.db-shm
+*.db-wal
+*.db.bak-*
