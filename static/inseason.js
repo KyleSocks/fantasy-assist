@@ -242,8 +242,76 @@
       ], a.nights);
       fillHold();
       status(a.warning || "", !!a.warning);
+      loadBuild();
     } catch (e) { status(e.message, true); }
   };
+
+  // ── roster build: thin / crowded positions and fixes ─────────────────
+  let buildSeq = 0;
+  async function loadBuild() {
+    const seq = ++buildSeq, out = $("build-out");
+    out.innerHTML = '<p class="muted">Checking the build…</p>';
+    try {
+      const r = await api(`/api/inseason/build?${params(rosterTeam ? { team: rosterTeam } : {})}`);
+      if (seq !== buildSeq) return;      // a newer team / window was picked
+      drawBuild(r);
+    } catch (e) {
+      if (seq === buildSeq) out.innerHTML = `<p class="muted">${esc(e.message)}</p>`;
+    }
+  }
+  const pctOf = (x) => (x == null ? "" : `${Math.round(100 * x)}%`);
+  const verdictCell = (v) => (v === "ok" ? '<span class="muted">ok</span>'
+    : `<span class="flag${v === "thin" ? "" : " ok"}">${v}</span>`);
+  function drawBuild(r) {
+    const s = r.summary, mine = r.team.mine, days = r.dates.length;
+    const pos = Object.entries(r.positions).map(([p, x]) => ({ pos: p, ...x }));
+    const fa = r.free_agent_fixes || [], tr = r.trade_fixes || [];
+    const who = (p) => `<button type="button" class="plink" data-pid="${p.id}">${esc(p.name)}</button>
+      <span class="muted">(${esc(p.team)}, ${esc(p.elig.join(","))})</span>`;
+    const tags = (f) => [...f.fills.map((x) => `fills ${x}`), ...f.frees.map((x) => `frees ${x}`)].join(", ");
+    $("build-out").innerHTML = `
+      <p class="${s.thin.length || s.crowded.length ? "" : "muted"}"><b>${esc(s.text)}</b></p>
+      <div class="scroll"><table id="build-table"></table></div>
+      ${mine ? `
+        <h4>Free agent fixes <span class="muted">(gain over the next ${days} days)</span></h4>
+        <ul class="steps">${fa.length ? fa.map((f) => `<li>${f.drop ? `Drop ${who(f.drop)} →` : "Open spot:"} add <b>${who(f.add)}</b>
+            <b class="pos">+${num(f.gain, 1)}</b>${tags(f) ? ` <span class="muted">${esc(tags(f))}</span>` : ""}
+            ${f.waiver_until ? ` <span class="flag">W until ${md(f.waiver_until)}</span>` : ""}</li>`).join("")
+          : "<li>No free agent swap helps the lineup (holds aren't dropped).</li>"}</ul>
+        ${r.league.length ? `
+        <h4>Trade fixes <span class="muted">(rest of season through the playoffs, both teams)</span></h4>
+        <ul class="steps">${tr.length ? tr.map((t) => `<li>Give ${who(t.give)} → get <b>${who(t.get)}</b>
+            from ${esc(t.partner)}: you <b class="pos">+${num(t.my_gain, 1)}</b>, they
+            <b class="${t.their_gain >= 0 ? "pos" : "neg"}">${t.their_gain >= 0 ? "+" : ""}${num(t.their_gain, 1)}</b>
+            ${t.close ? '<span class="flag ok">close call</span>' : t.mutual ? '<span class="flag good">both gain</span>' : ""}
+            ${t.get_out_until ? ` <span class="muted">out until ${md(t.get_out_until)}</span>` : ""}
+            ${tags(t) ? ` <span class="muted">${esc(tags(t))}</span>` : ""}</li>`).join("")
+          : `<li>${s.thin.length || s.crowded.length ? "No 1-for-1 with a team built the other way helps both sides."
+            : "Nothing to fix by trade: the build is balanced."}</li>`}</ul>` : ""}` : ""}
+      ${r.league.length ? `<h4>Across the league</h4><div class="scroll"><table id="build-league"></table></div>` : ""}`;
+    table($("build-table"), [
+      { key: "pos", label: "Pos", left: true, fmt: (x) => `<b>${x.pos}</b>` },
+      { key: "seats", label: "Seats" },
+      { key: "rostered", label: "Players", title: "eligible there and not out the whole window (only there)",
+        fmt: (x) => `${x.rostered} <span class="muted">(${x.only})</span>${x.injured ? ` <span class="muted">+${x.injured} hurt</span>` : ""}` },
+      { key: "per_seat", label: "Per seat", title: "players per seat (multi-position players split); league average in brackets",
+        fmt: (x) => `${num(x.per_seat, 2)}${x.league_per_seat != null ? ` <span class="muted">(${num(x.league_per_seat, 2)})</span>` : ""}` },
+      { key: "empty_rate", label: "Empty", title: `share of seat-nights nobody filled over ${days} days; league average in brackets`,
+        fmt: (x) => `${pctOf(x.empty_rate)}${x.league_empty_rate != null ? ` <span class="muted">(${pctOf(x.league_empty_rate)})</span>` : ""}` },
+      { key: "benched", label: "Benched", title: "games by players eligible there that sat; league average in brackets",
+        fmt: (x) => `${x.benched}${x.league_benched != null ? ` <span class="muted">(${num(x.league_benched, 1)})</span>` : ""}` },
+      { key: "verdict", label: "Verdict", left: true, fmt: (x) => verdictCell(x.verdict) },
+    ], pos);
+    if (r.league.length) {
+      table($("build-league"), [
+        { key: "name", label: "Team", left: true, fmt: (t) => (t.mine ? `<b>${esc(t.name)}</b>` : esc(t.name)) },
+        { key: "thin", label: "Thin", left: true, sort: (t) => t.thin.join(","),
+          fmt: (t) => esc(t.thin.join(", ")) || '<span class="muted">-</span>' },
+        { key: "crowded", label: "Crowded", left: true, sort: (t) => t.crowded.join(","),
+          fmt: (t) => esc(t.crowded.join(", ")) || '<span class="muted">-</span>' },
+      ], r.league);
+    }
+  }
 
   function fillHold() {
     const sel = $("hold"), prev = sel.value;

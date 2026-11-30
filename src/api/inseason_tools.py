@@ -26,3 +26,44 @@ def get_whatif(player_id: int, league: LeagueName = None, start: DateStr = None,
         raise HTTPException(400, str(e))
     return {"player_id": player_id, "name": ctx.lines[player_id].name,
             "unit": "fpts" if ctx.scorer.points else "value", **out}
+
+
+_BUILD_CACHE: dict[tuple, dict] = {}
+
+
+@ins.router.get("/build")
+def get_build(start: DateStr = None, days: Annotated[int, Query(ge=3, le=60)] = 21,
+              league: LeagueName = None,
+              team: Annotated[int | None, Query(ge=0, le=99)] = None) -> dict:
+    """Roster build check (src/inseason/build.py): thin / crowded positions
+    next to the league, and free-agent and trade fixes for your team."""
+    import json
+    import os
+
+    from src.inseason.build import build_report
+    from src.inseason.roster import parse_list
+    ctx = ins._ctx(league)
+    path = ins._dir(ctx) / ins.LEAGUE_FILE
+    fa_path = ins._dir(ctx) / ins.FA_FILE
+    s = ins._day(start)
+    key = (ctx.league.name, str(ins._dir(ctx)), s, days, team, ins._gen(ctx),
+           *(os.path.getmtime(p) if p.exists() else 0
+             for p in (path, fa_path, ins._dir(ctx) / ins.ROSTER_FILE)))
+    if key in _BUILD_CACHE:
+        return _BUILD_CACHE[key]
+    data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+    fas = parse_list(ctx, ins._read(ins.FA_FILE, ctx))
+    mine = None
+    if data is None:
+        mine, _ = ins.parse_players(ctx, ins._read(ins.ROSTER_FILE, ctx))
+        if not mine:
+            raise HTTPException(400, "no roster: press Refresh data")
+    try:
+        out = build_report(ctx, data, team, s, days, my_roster=mine, fas=fas)
+    except KeyError:
+        raise HTTPException(404, f"no team {team} in this league's rosters")
+    out.update(as_of=ctx.as_of, unit="fpts" if ctx.scorer.points else "z")
+    if len(_BUILD_CACHE) > 20:
+        _BUILD_CACHE.clear()
+    _BUILD_CACHE[key] = out
+    return out
