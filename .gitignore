@@ -48,3 +48,6 @@ data/draft_live/
 *.db-shm
 *.db-wal
 *.db.bak-*
+# server-side settings from the gear button and per-league configs
+data/settings.yaml
+data/league_configs/
