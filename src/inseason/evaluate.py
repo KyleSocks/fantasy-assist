@@ -187,8 +187,9 @@ def build_context(db_path: str, league: LeagueConfig,
         # shooting) comes out of assists
         adv = load_advanced(conn, season)
         acfg = icfg.get("advanced") or {}
+        from .onice import load_onice
         apply_advanced(lines, adv, acfg, icfg.get("skater_k_games") or {},
-                       load_inputs(conn, season, adv, acfg))
+                       load_inputs(conn, season, adv, acfg), load_onice(conn, season))
         # expected goals: shot quality into the shooting % the projection
         # starts from (xg.py)
         from .xg import apply as apply_xg, player_xg

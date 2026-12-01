@@ -276,7 +276,8 @@ def _projection_inputs(ctx, pid: int, start: str) -> dict:
     shooting %, deployment factors, back-to-back nights (goalies)."""
     from src.inseason.evaluate import goalie_share
     ln = ctx.lines[pid]
-    out: dict = {"sh_pct": ln.extra.get("sh_pct"), "deploy": None, "b2b": [], "onice": None}
+    out: dict = {"sh_pct": ln.extra.get("sh_pct"), "deploy": None, "b2b": [], "onice": None,
+                 "onice_xg": ln.extra.get("onice_xg")}
     on = ln.extra.get("onice")
     if on:
         out["onice"] = {**on, "value_delta": ctx.scorer.value_stats(

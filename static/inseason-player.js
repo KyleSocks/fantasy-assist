@@ -285,7 +285,16 @@
         : `No linemate data yet, so it's compared with the league average, ${pc(o.league)}.`;
       rows.push(`Assists: linemates shoot <b>${pc(o.pct)}</b> at 5v5 with him on the ice. ${base}
         The gap mostly doesn't last, so it's counted as ${pc(o.regressed)}: ${o.assists_5v5} assists at 5v5 are worth
-        ${Number(o.expected_5v5).toFixed(1)}, moving his projection <span class="${cls(o.value_delta)}">${signed(o.value_delta, 2)}</span> ${esc(p.unit)} a game.`);
+        ${Number(o.expected_5v5).toFixed(1)}, moving his projection <span class="${cls(o.value_delta)}">${signed(o.value_delta, 2)}</span> ${esc(p.unit)} a game.`
+        + (o.shots_basis === "tracked"
+          ? ` (Based on ${Math.round(o.shots)} on-ice shots, at his real ${Number(o.shots_per60).toFixed(1)} a 60.)`
+          : ` (Not enough tracked shifts yet, so on-ice shots assume a league-typical ${Number(o.shots_per60).toFixed(0)} a 60.)`));
+    }
+    const x = i.onice_xg;
+    if (x && x.xgf_pct != null && x.minutes >= 60) {
+      rows.push(`At 5v5 with him on the ice (${Math.round(x.minutes)} tracked minutes): his team gets <b>${pc(x.xgf_pct)}</b>
+        of the expected goals (${Number(x.xgf60).toFixed(2)} for, ${Number(x.xga60).toFixed(2)} against a 60),
+        and goals have gone ${x.gf}–${x.ga}.`);
     }
     const d = i.deploy;
     if (d) {
