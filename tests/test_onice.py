@@ -304,3 +304,14 @@ def test_out_longer_than_stored_games():
     onice.apply_star_out(lines, _pairs(), {}, {}, CFG_S)
     assert "star_cut" not in lines[11].extra
     assert onice.is_out(3, "COL", {}, {"COL": "2026-11-24"}, "SJS") is True
+
+
+def test_out_when_role_is_only_ice_time_windows():
+    """load_roles also makes entries from the ice-time windows (no date,
+    no team) for players with no stored game: still out."""
+    roles = {3: {"line": None, "pp": None, "mates": [], "games": 0, "change": None,
+                 "season_toi": 1200.0},
+             1: {"team": "COL", "date": "2026-11-24"}, 11: {"team": "COL", "date": "2026-11-24"}}
+    lines = _lines()
+    onice.apply_star_out(lines, _pairs(), roles, {}, CFG_S)
+    assert lines[11].extra["star_cut"]["out"] == ["Star"]

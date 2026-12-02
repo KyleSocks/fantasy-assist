@@ -254,7 +254,7 @@ def is_out(q: int, team: str | None, roles: dict[int, dict], latest: dict[str, s
     if not team:
         return False
     r = roles.get(q)
-    if not r:
+    if not r or not r.get("date"):     # ice-time windows only: no stored game
         if q_team and q_team != team:
             return True
         return bool(latest.get(team))

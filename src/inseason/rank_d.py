@@ -35,7 +35,8 @@ def main(argv: list[str] | None = None) -> int:
         return stars(ctx, a.top, a.all)
     roles = load_roles(sqlite3.connect(DB_PATH))
     teams = {r["team"] for r in roles.values() if r.get("team")}
-    role = lambda ln: (label(roles.get(ln.player_id)) or "" if ln.player_id in roles  # noqa: E731
+    role = lambda ln: (label(roles.get(ln.player_id)) or ""  # noqa: E731
+                       if (roles.get(ln.player_id) or {}).get("date")
                        else "out (no recent games)" if ln.team in teams else "")
     if a.pos == "F":
         return forwards(ctx, role, a.top)
