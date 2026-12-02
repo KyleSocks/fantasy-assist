@@ -1,0 +1,121 @@
+"""Goalie save % split into the shots his team allows and his own skill.
+
+A goalie's save % is two things: how dangerous the shots he faces are (his
+defence, mostly stable) and how many more or fewer of them he stops than
+expected (his skill, noisy). Blending raw save % mixes them, so a goalie
+behind a team that gives up a lot of high-danger chances reads as a bad
+goalie, and one behind a tight defence as a good one.
+
+From every unblocked, non-empty-net shot stored by xg.py (with the goalie
+in net), this season:
+
+  his numbers       SOG faced, goals allowed, xGA (xG of every unblocked
+                    shot he faced)
+  GSAx              xGA - goals allowed; per shot on goal it is exactly his
+                    save % minus his expected save % (1 - xGA / SOG)
+  team quality      the team's expected save % from here: 1 - (league xGA
+                    per SOG x k + team xGA) / (k + team SOG),
+                    k = ``goalie_team_xsv_k_shots`` (all the team's goalies)
+  skill             GSAx per SOG from here: (prior skill x k + GSAx) /
+                    (k + SOG), k = ``goalie_gsax_k_shots``; prior skill = his
+                    preseason save % minus this season's league save %
+  save %            team quality + skill; saves and goals against follow from
+                    it (model.py: shots against per start x save %)
+
+``extra["gsax"]`` carries it all, with the plain blended save % it replaced.
+Goalies with no stored shots keep the plain blend.
+"""
+from __future__ import annotations
+
+import sqlite3
+
+import numpy as np
+
+from . import xg as xg_mod
+
+
+def load(conn: sqlite3.Connection, season: int) -> tuple[dict, dict, dict]:
+    """({goalie: totals}, {team abbrev: totals}, league totals); totals =
+    {"sog", "ga", "xga"} over this season's stored shots."""
+    try:
+        c = xg_mod.coefs(conn)
+        rows = list(conn.execute(
+            "SELECT s.game_id, s.team_id, s.goalie, s.dist, s.angle, s.rebound, s.rush,"
+            " s.strength, s.shot_type, s.is_goal, s.kind"
+            " FROM shots s JOIN schedule g ON g.game_id = s.game_id"
+            " WHERE g.season_id=? AND s.empty_net = 0 AND s.kind != 'blocked-shot'"
+            " AND s.dist IS NOT NULL AND s.goalie IS NOT NULL", (season,)))
+        abbrev = dict(conn.execute("SELECT team_id, abbrev FROM teams"))
+    except sqlite3.OperationalError:
+        return {}, {}, {}
+    if not rows:
+        return {}, {}, {}
+    teams_in: dict[int, set] = {}
+    for gid, tid, *_ in rows:
+        teams_in.setdefault(gid, set()).add(tid)
+    b = np.array([c[n] for n in xg_mod.NAMES])
+    X = np.array([xg_mod.features(*r[3:9]) for r in rows])
+    p = 1 / (1 + np.exp(-(X @ b)))
+    goalies: dict[int, dict] = {}
+    teams: dict[str, dict] = {}
+    league = {"sog": 0, "ga": 0, "xga": 0.0}
+
+    def add(d, on_goal, goal, x):
+        d["sog"] += on_goal
+        d["ga"] += goal
+        d["xga"] += x
+
+    for (gid, tid, goalie, *_r, goal, kind), x in zip(rows, p):
+        on_goal = kind in ("shot-on-goal", "goal")
+        x = float(x)
+        add(goalies.setdefault(goalie, {"sog": 0, "ga": 0, "xga": 0.0}), on_goal, goal, x)
+        add(league, on_goal, goal, x)
+        other = teams_in[gid] - {tid}
+        if len(other) == 1:
+            t = abbrev.get(next(iter(other)))
+            if t:
+                add(teams.setdefault(t, {"sog": 0, "ga": 0, "xga": 0.0}), on_goal, goal, x)
+    return goalies, teams, league
+
+
+def split(g: dict, team: dict | None, league: dict, prior_sv: float, cfg: dict) -> dict | None:
+    """The save % split for one goalie (module docstring), or None."""
+    if not g.get("sog") or not league.get("sog"):
+        return None
+    k_team = cfg.get("goalie_team_xsv_k_shots", 1500)
+    k_skill = cfg.get("goalie_gsax_k_shots", 2000)
+    lg_sv = 1 - league["ga"] / league["sog"]
+    lg_xrate = league["xga"] / league["sog"]
+    t = team or {"sog": 0, "xga": 0.0}
+    team_xsv = 1 - (lg_xrate * k_team + t["xga"]) / (k_team + t["sog"])
+    gsax = g["xga"] - g["ga"]
+    prior_skill = prior_sv - lg_sv
+    skill = (prior_skill * k_skill + gsax) / (k_skill + g["sog"])
+    sv = min(0.95, max(0.85, team_xsv + skill))
+    return {"sog": g["sog"], "ga": g["ga"], "xga": g["xga"], "gsax": gsax,
+            "sv": 1 - g["ga"] / g["sog"], "xsv": 1 - g["xga"] / g["sog"],
+            "team_sog": t["sog"], "team_xsv": team_xsv,
+            "league_sv": lg_sv, "league_xsv": 1 - lg_xrate,
+            "prior_skill": prior_skill, "skill": skill, "save_pct": sv}
+
+
+def apply(lines: dict, goalies: dict, teams: dict, league: dict, cfg: dict) -> None:
+    """Replace each goalie's blended save % with the split (and redo saves
+    and goals against); attach ``extra["gsax"]``."""
+    if not cfg.get("goalie_gsax", True):
+        return
+    for pid, g in goalies.items():
+        ln = lines.get(pid)
+        if ln is None or not ln.is_goalie:
+            continue
+        s = split(g, teams.get(ln.team or ""), league,
+                  ln.prior.get("save_pct") or ln.blended.get("save_pct") or 0.9, cfg)
+        if s is None:
+            continue
+        b = ln.blended
+        s["blend_save_pct"] = b.get("save_pct")
+        ln.extra["gsax"] = s
+        b["save_pct"] = s["save_pct"]
+        if b.get("shots_against") is not None:
+            b["saves"] = b["shots_against"] * b["save_pct"]
+            b["goals_against"] = b["shots_against"] * (1 - b["save_pct"])

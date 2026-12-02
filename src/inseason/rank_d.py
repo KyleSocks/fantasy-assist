@@ -1,7 +1,7 @@
 """Top defencemen (or, with --pos F, forwards) by projected fantasy value
 per game, in a league's scoring, with the numbers behind them.
 
-    python -m src.inseason.rank_d [--league kyle_12_points] [--top 25] [--pos D|F] [--stars [--all]]
+    python -m src.inseason.rank_d [--league kyle_12_points] [--top 25] [--pos D|F|G] [--stars [--all]]
 
 Columns: value a game in your scoring; 5v5 xGF% and xGF/xGA per 60 with
 him on (tracked shifts, onice.py); the on-ice shooting adjustment to his
@@ -24,7 +24,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--league", default=DEFAULT_LEAGUE_PATH.stem)
     ap.add_argument("--top", type=int, default=25)
-    ap.add_argument("--pos", default="D", choices=["D", "F"])
+    ap.add_argument("--pos", default="D", choices=["D", "F", "G"])
     ap.add_argument("--stars", action="store_true",
                     help="list each D's key forwards and the with/without split instead")
     ap.add_argument("--all", action="store_true",
@@ -32,7 +32,7 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     ctx = build_context(str(DB_PATH), load_league(str(league_path(a.league, LEAGUE_DIR))))
     if a.stars:
-        return stars(ctx, a.top, a.all)
+        return stars(ctx, a.top, a.all, a.pos)
     roles = load_roles(sqlite3.connect(DB_PATH))
     teams = {r["team"] for r in roles.values() if r.get("team")}
     role = lambda ln: (label(roles.get(ln.player_id)) or ""  # noqa: E731
@@ -40,6 +40,8 @@ def main(argv: list[str] | None = None) -> int:
                        else "out (no recent games)" if ln.team in teams else "")
     if a.pos == "F":
         return forwards(ctx, role, a.top)
+    if a.pos == "G":
+        return goalies(ctx, a.top)
     want = (lambda p: p == "D") if a.pos == "D" else (lambda p: p not in ("D", "G"))
     lines = [ln for ln in ctx.lines.values() if not ln.is_goalie and want(ln.position)]
     lines.sort(key=lambda ln: -ctx.scorer.per_game.get(ln.player_id, 0.0))
@@ -91,16 +93,39 @@ def forwards(ctx, role, top: int) -> int:
     return 0
 
 
-def stars(ctx, top: int, show_all: bool = False) -> int:
+def goalies(ctx, top: int) -> int:
+    """Goalies by value a game: start share, this season's save % against
+    the save % his shots were worth (xSV%), goals saved above expected, his
+    team's expected save % from here, his skill from here (GSAx per shot),
+    and the projected save % from the split vs the plain blend (gsax.py)."""
+    gs = [ln for ln in ctx.lines.values() if ln.is_goalie and ln.start_share > 0]
+    gs.sort(key=lambda ln: -ctx.scorer.per_game.get(ln.player_id, 0.0))
+    p3 = lambda x: "  -  " if x is None else f"{x:.3f}"            # noqa: E731
+    print(f"{'#':>3}  {'goalie':<24}{'team':<5}{'val/g':>6}  {'start':>5}  {'SOG':>4}"
+          f"  {'SV%':>5} {'xSV%':>5} {'GSAx':>5}  {'teamX':>5} {'skill':>6}  {'proj':>5} {'blend':>5}")
+    for i, ln in enumerate(gs[:top], 1):
+        x = ln.extra.get("gsax") or {}
+        sk = f"{x['skill'] * 100:+.2f}" if x else "   -  "
+        gsx = f"{x['gsax']:+5.1f}" if x else "  -  "
+        print(f"{i:>3}  {ln.name[:23]:<24}{(ln.team or '-'):<5}"
+              f"{ctx.scorer.per_game.get(ln.player_id, 0):6.2f}  {ln.start_share * 100:4.0f}%"
+              f"  {x.get('sog', 0):4d}  {p3(x.get('sv'))} {p3(x.get('xsv'))} {gsx}"
+              f"  {p3(x.get('team_xsv'))} {sk:>6}  {p3(ln.blended.get('save_pct'))}"
+              f" {p3(x.get('blend_save_pct'))}")
+    return 0
+
+
+def stars(ctx, top: int, show_all: bool = False, pos: str = "D") -> int:
     """Every D with key forwards (onice.apply_star_out), D ranked by value a
     game, his forwards best first: share of the D's 5v5 time, his team's
     xGF/60 overall / with / without that forward, minutes apart, and
     whether the forward is out now. Pairs under ``MIN_APART`` minutes apart
     are left out unless ``show_all`` (too few to read anything into)."""
-    rows = [ln for ln in ctx.lines.values() if ln.position == "D" and ln.extra.get("stars")]
+    is_pos = (lambda p: p == "D") if pos == "D" else (lambda p: p not in ("D", "G"))  # noqa: E731
+    rows = [ln for ln in ctx.lines.values() if is_pos(ln.position) and ln.extra.get("stars")]
     rows.sort(key=lambda ln: -ctx.scorer.per_game.get(ln.player_id, 0.0))
     num = lambda x: "  - " if x is None else f"{x:4.2f}"            # noqa: E731
-    print(f"{'#':>3}  {'defenceman':<22}{'team':<5}{'key forward':<22}{'share':>6}"
+    print(f"{'#':>3}  {'defenceman' if pos == 'D' else 'forward':<22}{'team':<5}{'key forward':<22}{'share':>6}"
           f"  {'xGF60':>5} {'with':>5} {'w/o':>5}  {'apart':>5}  now")
     shown = hidden = 0
     for ln in rows:
@@ -121,8 +146,9 @@ def stars(ctx, top: int, show_all: bool = False) -> int:
             print(f"{head}{s['name'][:21]:<22}{s['share'] * 100:5.0f}%"
                   f"  {num(s['xgf60_all']) if j == 0 else '':>5} {num(s['xgf60_with']):>5}"
                   f" {num(s['xgf60_without']):>5}  {s['sec_without'] / 60:5.0f}  {now}".rstrip())
-    n_d = sum(1 for ln in ctx.lines.values() if ln.position == "D" and ln.gp)
-    print(f"\n{len(rows)} of {n_d} D have a key forward (>= star_min_share of his 5v5 time)")
+    n_d = sum(1 for ln in ctx.lines.values() if is_pos(ln.position) and ln.gp)
+    print(f"\n{len(rows)} of {n_d} {'D' if pos == 'D' else 'forwards'} have a key forward"
+          " (>= star_min_share of his 5v5 time)")
     if hidden:
         print(f"{hidden} pairs under {MIN_APART} minutes apart not shown (--all to show)")
     return 0

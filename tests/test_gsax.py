@@ -1,0 +1,86 @@
+"""Goalie save % split (src/inseason/gsax.py), worked by hand."""
+from __future__ import annotations
+
+import sqlite3
+
+import pytest
+
+from src.inseason import gsax, xg
+from src.inseason.model import Line
+
+LEAGUE = {"sog": 1000, "ga": 100, "xga": 95.0}
+TEAM = {"sog": 400, "ga": 50, "xga": 48.0}
+G = {"sog": 300, "ga": 30, "xga": 36.0}
+
+
+def test_split_hand_worked():
+    """League .900 save %, .095 xG per SOG. Team allows .12 xG per SOG over
+    400: expected save % 1 - (.095 x 1500 + 48) / 1900 = .899737. Goalie:
+    .900 on shots worth .880 -> GSAx +6; prior .905 = +.005 skill;
+    (.005 x 2000 + 6) / 2300 = .0069565. Save % = .906694."""
+    s = gsax.split(G, TEAM, LEAGUE, 0.905, {})
+    assert s["gsax"] == 6 and s["sv"] == pytest.approx(0.9) and s["xsv"] == pytest.approx(0.88)
+    assert s["team_xsv"] == pytest.approx(0.899737, abs=1e-6)
+    assert s["prior_skill"] == pytest.approx(0.005)
+    assert s["skill"] == pytest.approx(0.0069565, abs=1e-7)
+    assert s["save_pct"] == pytest.approx(0.906694, abs=1e-6)
+    assert gsax.split({"sog": 0, "ga": 0, "xga": 0}, TEAM, LEAGUE, 0.9, {}) is None
+
+
+def test_split_no_team_data_uses_league():
+    s = gsax.split(G, None, LEAGUE, 0.900, {})
+    assert s["team_xsv"] == pytest.approx(0.905)
+
+
+def test_apply_replaces_save_pct_and_redoes_saves_and_ga():
+    ln = Line(30, "Goalie", "G", "BBB", 10, {"save_pct": 0.905}, {},
+              {"save_pct": 0.901, "shots_against": 28.0, "saves": 25.228, "goals_against": 2.772,
+               "wins": 0.5, "shutouts": 0.05})
+    lines = {30: ln}
+    gsax.apply(lines, {30: G}, {"BBB": TEAM}, LEAGUE, {})
+    b = ln.blended
+    assert b["save_pct"] == pytest.approx(0.906694, abs=1e-6)
+    assert b["saves"] == pytest.approx(28 * 0.906694, abs=1e-4)
+    assert b["goals_against"] == pytest.approx(28 * (1 - 0.906694), abs=1e-4)
+    assert ln.extra["gsax"]["blend_save_pct"] == 0.901
+    # switched off: untouched
+    ln2 = Line(30, "Goalie", "G", "BBB", 10, {"save_pct": 0.905}, {}, {"save_pct": 0.901})
+    gsax.apply({30: ln2}, {30: G}, {"BBB": TEAM}, LEAGUE, {"goalie_gsax": False})
+    assert ln2.blended["save_pct"] == 0.901 and "gsax" not in ln2.extra
+
+
+def _db():
+    conn = sqlite3.connect(":memory:")
+    conn.executescript(xg.SCHEMA)
+    conn.execute("CREATE TABLE schedule (game_id INTEGER PRIMARY KEY, season_id INTEGER,"
+                 " game_date TEXT, home_abbrev TEXT, away_abbrev TEXT, game_type INTEGER)")
+    conn.execute("CREATE TABLE teams (abbrev TEXT PRIMARY KEY, team_id INTEGER)")
+    conn.executemany("INSERT INTO teams VALUES (?,?)", [("AAA", 1), ("BBB", 2)])
+    conn.execute("INSERT INTO schedule VALUES (7, 20262027, '2026-11-01', 'AAA', 'BBB', 2)")
+    return conn
+
+
+def shot(ev, team, goalie, kind, goal=0, dist=20.0, empty=0):
+    # game, event, period, sec, team, shooter, goalie, kind, type, x, y,
+    # dist, angle, rebound, rush, strength, empty_net, is_goal
+    return (7, ev, 1, 100 + ev, team, 900 + team, goalie, kind, "wrist", 0, 0,
+            dist, 10.0, 0, 0, "ev", empty, goal)
+
+
+def test_load_by_goalie_team_and_league():
+    """AAA (1) shoots on BBB's goalie 30: a goal, a save, a miss, a block
+    (left out) and an empty-netter (left out). BBB (2) shoots once on
+    AAA's goalie 40. xG per unblocked shot = the model's prob."""
+    conn = _db()
+    conn.executemany(f"INSERT INTO shots VALUES ({','.join('?' * 18)})", [
+        shot(1, 1, 30, "goal", 1), shot(2, 1, 30, "shot-on-goal"),
+        shot(3, 1, 30, "missed-shot", dist=40.0), shot(4, 1, 30, "blocked-shot"),
+        shot(5, 1, 30, "goal", 1, empty=1), shot(6, 2, 40, "shot-on-goal")])
+    x20 = xg.prob(dict(xg.DEFAULT), 20.0, 10.0, 0, 0, "ev", "wrist")
+    x40 = xg.prob(dict(xg.DEFAULT), 40.0, 10.0, 0, 0, "ev", "wrist")
+    goalies, teams, league = gsax.load(conn, 20262027)
+    assert goalies[30]["sog"] == 2 and goalies[30]["ga"] == 1
+    assert goalies[30]["xga"] == pytest.approx(2 * x20 + x40)
+    assert teams["BBB"] == goalies[30] and teams["AAA"]["sog"] == 1
+    assert league["sog"] == 3 and league["xga"] == pytest.approx(3 * x20 + x40)
+    assert gsax.load(sqlite3.connect(":memory:"), 20262027) == ({}, {}, {})

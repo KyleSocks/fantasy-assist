@@ -181,7 +181,11 @@ def summary(o: dict) -> dict:
             "gf_pct": o["gf"] / gt if gt else None}
 
 
-# ── a defenceman without his key forwards ───────────────────────────────
+# ── a skater without his key forwards ──────────────────────────────────
+#
+# Built for defencemen; forwards get the same (a winger whose centre is
+# out), with his forward linemates as the key forwards, unless
+# ``star_forwards`` is false.
 #
 # Most of a D's 5v5 assists come from the forwards he's out with, and a
 # lot of D play most of their minutes with one or two stars (Makar with
@@ -305,7 +309,7 @@ def _together(a: int, b: int, pairs: dict[int, dict[int, dict]]) -> bool:
 def apply_star_out(lines: dict, pairs: dict[int, dict[int, dict]], roles: dict[int, dict],
                    adv: dict[int, dict], cfg: dict) -> None:
     """Attach ``extra["stars"]`` (his key forwards with the with/without
-    split, best first) to defencemen, and while any are out move blended
+    split, best first) to skaters, and while any are out move blended
     assists (``extra["star_cut"]``)."""
     min_share = cfg.get("star_min_share", 0.3)
     k_sec = cfg.get("star_k_sec", 1800)
@@ -318,7 +322,9 @@ def apply_star_out(lines: dict, pairs: dict[int, dict[int, dict]], roles: dict[i
         if r.get("team") and r.get("date"):
             latest[r["team"]] = max(latest.get(r["team"], ""), r["date"])
     for pid, ln in lines.items():
-        if ln.position != "D" or pid not in pairs:
+        if ln.is_goalie or pid not in pairs:
+            continue
+        if ln.position != "D" and not cfg.get("star_forwards", True):
             continue
         stars = []
         for q, share in key_forwards(pid, pairs[pid], positions, min_share, quality):

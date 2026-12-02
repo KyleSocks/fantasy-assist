@@ -332,3 +332,34 @@ def test_small_with_sample_counts_less_and_only_top_forwards_cut():
     st = {s["name"]: (s["out"], s["counts"]) for s in lines[11].extra["stars"]}
     assert st == {"Star": (False, True), "Wing": (True, False)}
     assert "star_cut" not in lines[11].extra
+
+
+def test_forwards_get_key_linemates_too():
+    """A winger (21) whose centre (3, the star) is out: same split and cut
+    as a D; star_forwards false leaves forwards alone."""
+    z = dict.fromkeys(COLS_, 0)
+    pairs = {21: {21: {**z, "sec": 36000, "xgf": 30.0}, 3: {**z, "sec": 24000, "xgf": 24.0},
+                  11: {**z, "sec": 20000, "xgf": 18.0}}}          # a D: not a key forward
+    roles = {3: {"team": "COL", "date": "2026-11-20"}, 21: {"team": "COL", "date": "2026-11-24"}}
+    w = Line(21, "Winger", "L", "COL", 20, {}, {"assists": 0.5}, {"assists": 0.5})
+    lines = {21: w, 3: _f(3, name="Star", pts=1.4), 11: _d()}
+    onice.apply_star_out(lines, pairs, roles, {21: {"assists_5v5": 6}}, CFG_S)
+    assert [s["name"] for s in w.extra["stars"]] == ["Star"]
+    assert w.extra["star_cut"]["factor"] == pytest.approx(0.673469, abs=1e-6)
+    w2 = Line(21, "Winger", "L", "COL", 20, {}, {"assists": 0.5}, {"assists": 0.5})
+    lines = {21: w2, 3: _f(3, name="Star", pts=1.4), 11: _d()}
+    onice.apply_star_out(lines, pairs, roles, {}, {**CFG_S, "star_forwards": False})
+    assert "stars" not in w2.extra and w2.blended["assists"] == 0.5
+
+
+def test_rank_goalies(capsys):
+    from types import SimpleNamespace
+    from src.inseason import gsax, rank_d
+    ln = Line(30, "Goalie", "G", "BBB", 10, {"save_pct": 0.905}, {},
+              {"save_pct": 0.901, "shots_against": 28.0}, start_share=0.6)
+    gsax.apply({30: ln}, {30: {"sog": 300, "ga": 30, "xga": 36.0}},
+               {"BBB": {"sog": 400, "ga": 50, "xga": 48.0}}, {"sog": 1000, "ga": 100, "xga": 95.0}, {})
+    ctx = SimpleNamespace(lines={30: ln}, scorer=SimpleNamespace(per_game={30: 3.0}))
+    assert rank_d.goalies(ctx, 5) == 0
+    row = next(r for r in capsys.readouterr().out.splitlines() if "Goalie" in r and "BBB" in r)
+    assert "0.900 0.880  +6.0" in row and "0.900  +0.70" in row and "0.907 0.901" in row
