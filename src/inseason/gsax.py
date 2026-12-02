@@ -18,6 +18,9 @@ in net), this season:
   team quality      the team's expected save % from here: 1 - (league xGA
                     per SOG x k + team xGA) / (k + team SOG),
                     k = ``goalie_team_xsv_k_shots`` (all the team's goalies)
+  history           with past seasons stored (history.py), prior skill =
+                    (projection's skill x ``goalie_hist_k_shots`` + past
+                    GSAx) / (k + past SOG)
   skill             GSAx per SOG from here: (prior skill x k + GSAx) /
                     (k + SOG), k = ``goalie_gsax_k_shots``; prior skill = his
                     preseason save % minus the goalies' average preseason
@@ -128,7 +131,8 @@ def team_abbrevs(conn: sqlite3.Connection, pairs) -> dict[int, str]:
     return out
 
 
-def split(g: dict, team: dict | None, league: dict, prior_sv: float, cfg: dict) -> dict | None:
+def split(g: dict, team: dict | None, league: dict, prior_sv: float, cfg: dict,
+          hist: dict | None = None) -> dict | None:
     """The save % split for one goalie (module docstring), or None."""
     if not g.get("sog") or not league.get("sog"):
         return None
@@ -148,7 +152,12 @@ def split(g: dict, team: dict | None, league: dict, prior_sv: float, cfg: dict) 
     # preseason skill: his projection against the goalies' average
     # projection (the projections can sit above or below this season's
     # league level as a group; that level comes from ``official``)
-    prior_skill = prior_sv - league.get("prior_mean", official)
+    prior_skill = proj_skill = prior_sv - league.get("prior_mean", official)
+    if hist and hist.get("sog"):
+        # his past seasons' GSAx per shot (history.py), with
+        # ``goalie_hist_k_shots`` of the projection's view mixed in
+        kh = cfg.get("goalie_hist_k_shots", 1500)
+        prior_skill = (proj_skill * kh + hist["xga"] - hist["ga"]) / (kh + hist["sog"])
     skill = (prior_skill * k_skill + gsax) / (k_skill + g["sog"])
     sv = min(0.95, max(0.85, team_xsv + offset + skill))
     return {"sog": g["sog"], "ga": g["ga"], "xga": g["xga"], "gsax": gsax,
@@ -157,10 +166,13 @@ def split(g: dict, team: dict | None, league: dict, prior_sv: float, cfg: dict) 
             "league_sv": lg_sv, "league_xsv": 1 - lg_xrate,
             "official_sv": official, "offset": offset,
             "prior_mean": league.get("prior_mean"),
-            "prior_skill": prior_skill, "skill": skill, "save_pct": sv}
+            "prior_skill": prior_skill, "proj_skill": proj_skill,
+            "hist": hist if hist and hist.get("sog") else None,
+            "skill": skill, "save_pct": sv}
 
 
-def apply(lines: dict, goalies: dict, teams: dict, league: dict, cfg: dict) -> None:
+def apply(lines: dict, goalies: dict, teams: dict, league: dict, cfg: dict,
+          hist: dict | None = None) -> None:
     """Replace each goalie's blended save % with the split (and redo saves
     and goals against); attach ``extra["gsax"]``."""
     if not cfg.get("goalie_gsax", True):
@@ -179,7 +191,8 @@ def apply(lines: dict, goalies: dict, teams: dict, league: dict, cfg: dict) -> N
         if ln is None or not ln.is_goalie:
             continue
         s = split(g, teams.get(ln.team or ""), league,
-                  ln.prior.get("save_pct") or ln.blended.get("save_pct") or 0.9, cfg)
+                  ln.prior.get("save_pct") or ln.blended.get("save_pct") or 0.9, cfg,
+                  (hist or {}).get(pid))
         if s is None:
             continue
         b = ln.blended

@@ -192,16 +192,24 @@ def build_context(db_path: str, league: LeagueConfig,
         apply_advanced(lines, adv, acfg, icfg.get("skater_k_games") or {},
                        load_inputs(conn, season, adv, acfg), load_onice(conn, season),
                        load_hist(conn, season), season)
+        # second assists regressed toward what his first assists bring (assists.py)
+        from .assists import apply as apply_a2, load as load_a2
+        apply_a2(lines, load_a2(conn, season), icfg,
+                 (icfg.get("skater_k_games") or {}).get("assists", 30))
         # expected goals: shot quality into the shooting % the projection
         # starts from (xg.py)
         from .xg import apply as apply_xg, player_xg
-        apply_xg(lines, player_xg(conn, season), acfg, icfg.get("skater_sh_pct_k_shots"))
+        # past seasons' play-by-play: finishing talent, goalie GSAx history
+        from .history import finishing, load as load_history
+        hist_shooters, hist_goalies = load_history(conn, season)
+        apply_xg(lines, player_xg(conn, season), acfg, icfg.get("skater_sh_pct_k_shots"),
+                 finishing(hist_shooters, acfg.get("finishing_k_xg", 40)))
         # goalie start share leans on who started his team's last games (starts.py)
         from .starts import apply as apply_starts, load_starters
         apply_starts(lines, load_starters(conn, season), icfg)
         # goalies: save % = the shots his team allows + his own skill (gsax.py)
         from .gsax import apply as apply_gsax, load as load_gsax
-        apply_gsax(lines, *load_gsax(conn, season), icfg)
+        apply_gsax(lines, *load_gsax(conn, season), icfg, hist_goalies)
         from .windows import load_windows
         for pid, w in load_windows(conn).items():
             if pid in lines:

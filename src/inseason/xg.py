@@ -61,6 +61,15 @@ CREATE TABLE IF NOT EXISTS shots (
     strength TEXT, empty_net INTEGER, is_goal INTEGER,
     PRIMARY KEY (game_id, event_id));
 CREATE TABLE IF NOT EXISTS shots_done (game_id INTEGER PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS goal_assists (
+    game_id INTEGER NOT NULL, event_id INTEGER NOT NULL, period INTEGER,
+    scorer INTEGER, a1 INTEGER, a2 INTEGER, strength TEXT, empty_net INTEGER,
+    PRIMARY KEY (game_id, event_id));
+CREATE TABLE IF NOT EXISTS assists_done (game_id INTEGER PRIMARY KEY);
+-- past seasons' games stored by pbp_backfill.py (not in schedule)
+CREATE TABLE IF NOT EXISTS hist_games (game_id INTEGER PRIMARY KEY, season_id INTEGER,
+    game_date TEXT);
+CREATE TABLE IF NOT EXISTS pbp_skip (game_id INTEGER PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS xg_model (id INTEGER PRIMARY KEY CHECK (id = 1), coefs TEXT, n INTEGER,
     fitted TEXT);
 """
@@ -136,6 +145,34 @@ def parse_game(data: dict) -> list[tuple]:
         if team:
             prev_ev = (team, t, d.get("zoneCode"))
     return rows
+
+
+def parse_assists(data: dict) -> list[tuple]:
+    """(game, event, period, scorer, first assist, second assist, strength,
+    empty net) for every goal in one game's play-by-play."""
+    gid = data.get("id")
+    home = (data.get("homeTeam") or {}).get("id")
+    out = []
+    for p in data.get("plays") or []:
+        if p.get("typeDescKey") != "goal":
+            continue
+        d = p.get("details") or {}
+        per = (p.get("periodDescriptor") or {}).get("number") or 0
+        team = d.get("eventOwnerTeamId")
+        strength, empty = _strength(p.get("situationCode"), team == home)
+        out.append((gid, p.get("eventId"), per, d.get("scoringPlayerId"),
+                    d.get("assist1PlayerId"), d.get("assist2PlayerId"), strength, int(empty)))
+    return out
+
+
+def store_game(conn: sqlite3.Connection, gid: int, data: dict) -> None:
+    """Shots and goal assists for one game's play-by-play; both marked done."""
+    conn.executemany(f"INSERT OR REPLACE INTO shots VALUES ({','.join('?' * 18)})",
+                     parse_game(data))
+    conn.executemany(f"INSERT OR REPLACE INTO goal_assists VALUES ({','.join('?' * 8)})",
+                     parse_assists(data))
+    conn.execute("INSERT OR REPLACE INTO shots_done VALUES (?)", (gid,))
+    conn.execute("INSERT OR REPLACE INTO assists_done VALUES (?)", (gid,))
 
 
 def features(dist: float, angle: float, rebound: int, rush: int, strength: str,
@@ -214,9 +251,7 @@ def ingest_shots(conn: sqlite3.Connection, fetcher, season: int, as_of: str) -> 
         data = fetcher.get_json(PBP_URL.format(gid=gid))
         if not isinstance(data, dict) or not data.get("plays"):
             continue
-        rows = parse_game(data)
-        conn.executemany(f"INSERT OR REPLACE INTO shots VALUES ({','.join('?' * 18)})", rows)
-        conn.execute("INSERT OR REPLACE INTO shots_done VALUES (?)", (gid,))
+        store_game(conn, gid, data)
         n += 1
     return {"xg_games": n, **refit(conn, as_of)}
 
@@ -249,9 +284,13 @@ def player_xg(conn: sqlite3.Connection, season: int) -> dict[int, dict]:
     return out
 
 
-def apply(lines: dict, xg: dict[int, dict], cfg: dict, kss: float | None) -> None:
+def apply(lines: dict, xg: dict[int, dict], cfg: dict, kss: float | None,
+          fin: dict[int, dict] | None = None) -> None:
     """Mix his xG per shot on goal into the shooting % the projection
-    starts from and redo goals (module docstring); attaches extra["xg"]."""
+    starts from and redo goals (module docstring); attaches extra["xg"].
+    ``fin``: history.finishing -- his xG per shot is scaled by how he has
+    converted against xG in past seasons."""
+    fin = fin or {}
     kq = cfg.get("xg_k_shots")
     for pid, x in xg.items():
         ln = lines.get(pid)
@@ -261,7 +300,10 @@ def apply(lines: dict, xg: dict[int, dict], cfg: dict, kss: float | None) -> Non
         sh = ln.extra.get("sh_pct")
         if not kq or not kss or not sh or not x["sog"] or ln.blended.get("shots", 0) <= 0:
             continue
-        quality = x["ixg"] / x["sog"]
+        f = fin.get(pid)
+        quality = x["ixg"] / x["sog"] * (f["factor"] if f else 1.0)
+        if f:
+            ln.extra["xg"]["finishing"] = f
         prior = (sh["prior"] * kq + quality * x["sog"]) / (kq + x["sog"])
         gp = ln.gp or 0
         goals_now = ln.observed.get("goals", 0.0) * gp

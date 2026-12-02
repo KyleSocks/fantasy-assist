@@ -49,6 +49,13 @@ goalie_save_pct_k_shots: 1000
 goalie_gsax: true
 goalie_team_xsv_k_shots: 750
 goalie_gsax_k_shots: 2000
+# past seasons' GSAx (history.py) count toward his preseason skill with this
+# many shots of the projection's view mixed in
+goalie_hist_k_shots: 1500
+# Play-by-play backfill (pbp_backfill.py): this season's games missing
+# assist data, then the past 3 seasons' games, this many a refresh. To do
+# it all at once: python -m src.inseason.pbp_backfill --games 4000
+pbp_backfill_per_refresh: 200
 # Goalie wins (wins.py): this season counts the wins his team's goals for
 # and his goals against deserve (Pythagorean, exponent pyth_exp) instead of
 # actual wins; each game scales by his team vs that opponent.
@@ -200,6 +207,12 @@ advanced:
   # the shooting % the projection starts from, with this many shots of the
   # preseason figure. Remove to show xG without changing projections.
   xg_k_shots: 150
+  # second assists (assists.py): his A2 / A1 regresses to his position's
+  # league ratio with this many first assists of it mixed in; 0 = off
+  a2_k: 15
+  # finishing talent (history.py): past seasons' goals vs xG, (G + k) /
+  # (xG + k), scales his xG per shot; 0 = off
+  finishing_k_xg: 40
   onice_flag_pts: 0.025       # on-ice SH% this far from league is worth a note
   onice_flag_shots: 100
 # Alerts about your team (injury tags, IR moves, line / PP changes, your
