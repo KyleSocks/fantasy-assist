@@ -25,6 +25,8 @@ Uses:
   advanced.onice_assists   his real on-ice shots for (rate x his 5v5
                            minutes) in place of a league-typical rate
   extra["onice_xg"]        xGF/60, xGA/60, xGF% and GF/GA for the player page
+  extra["stars"]           a D's key forwards and the with/without split;
+                           extra["star_cut"] while any of them is out
 """
 from __future__ import annotations
 
@@ -179,23 +181,28 @@ def summary(o: dict) -> dict:
             "gf_pct": o["gf"] / gt if gt else None}
 
 
-# ── a defenceman without his main forward ──────────────────────────────
+# ── a defenceman without his key forwards ───────────────────────────────
 #
 # Most of a D's 5v5 assists come from the forwards he's out with, and a
-# lot of D play most of their minutes with one star (Makar with MacKinnon).
-# When that forward is out -- his team has played since his last game, or
-# he's been traded -- the D's chances don't stay where they were with him:
+# lot of D play most of their minutes with one or two stars (Makar with
+# MacKinnon, Bouchard with McDavid and Draisaitl). When one is out -- his
+# team has played since his last game, or he's been traded -- the D's
+# chances don't stay where they were with him:
 #
-#   main forward   the forward with the most 5v5 seconds alongside him this
-#                  season, if that's at least ``star_min_share`` of his time
+#   key forwards   every forward with at least ``star_min_share`` of his
+#                  5v5 seconds this season, best first (blended goals +
+#                  assists a game), so the star leads, not whichever of his
+#                  wingers logged a few more shifts with the D
 #   f              his team's xGF/60 with him on WITHOUT that forward, over
 #                  his overall on-ice xGF/60
 #   regressed      1 + (f - 1) x T / (T + ``star_k_sec``), T = seconds
 #                  without him (a few shifts apart say little)
-#   change         blended assists x his 5v5 share of assists x (f' - 1)
+#   several out    forwards who play together (each with >= half of the
+#                  other's time) count once, at the bigger drop; separate
+#                  lines multiply. Floor 0.5
+#   change         blended assists x his 5v5 share of assists x (F - 1)
 #
-# It applies only while the forward is out, so it lifts itself when he's
-# back in the lineup.
+# It applies only while they're out, so it lifts itself when they're back.
 
 def load_pairs(conn: sqlite3.Connection, season: int) -> dict[int, dict[int, dict]]:
     """{pid: {mate: {sec, sf, ...}}} over this season's tallied games
@@ -226,18 +233,17 @@ def with_without(own: dict, pair: dict) -> dict:
             "xga60_without": per60(own["xga"] - pair["xga"], sec_wo)}
 
 
-def main_forward(pid: int, mates: dict[int, dict], positions: dict[int, str],
-                 min_share: float) -> tuple[int, float] | None:
+def key_forwards(pid: int, mates: dict[int, dict], positions: dict[int, str],
+                 min_share: float, quality: dict[int, float]) -> list[tuple[int, float]]:
+    """[(forward, share of his 5v5 time)] at ``min_share`` or more, best
+    forward first (``quality``: points a game), then by time together."""
     own = mates.get(pid)
     if not own or not own["sec"]:
-        return None
-    fwd = [(q, m["sec"]) for q, m in mates.items()
+        return []
+    fwd = [(q, m["sec"] / own["sec"]) for q, m in mates.items()
            if q != pid and positions.get(q) not in (None, "D", "G")]
-    if not fwd:
-        return None
-    q, sec = max(fwd, key=lambda t: (t[1], -t[0]))
-    share = sec / own["sec"]
-    return (q, share) if share >= min_share else None
+    fwd = [t for t in fwd if t[1] >= min_share]
+    return sorted(fwd, key=lambda t: (-quality.get(t[0], 0.0), -t[1], t[0]))
 
 
 def is_out(q: int, team: str | None, roles: dict[int, dict], latest: dict[str, str]) -> bool:
@@ -250,14 +256,50 @@ def is_out(q: int, team: str | None, roles: dict[int, dict], latest: dict[str, s
     return bool(r.get("date")) and r["date"] < latest.get(team, "")
 
 
+def regressed_factor(ww: dict, k_sec: float) -> tuple[float, float] | None:
+    """(raw, regressed) xGF/60 without / overall; None without data."""
+    if not ww["xgf60_all"] or ww["xgf60_without"] is None:
+        return None
+    f = ww["xgf60_without"] / ww["xgf60_all"]
+    t = ww["sec_without"]
+    return f, min(1.5, max(0.5, 1 + (f - 1) * t / (t + k_sec)))
+
+
+def combine(out: list[dict], pairs: dict[int, dict[int, dict]]) -> float:
+    """One factor for several key forwards out: linemates (each with half
+    or more of the other's time) count once at the bigger drop; separate
+    lines multiply; floor 0.5."""
+    groups: list[list[dict]] = []
+    for s in out:
+        for g in groups:
+            if any(_together(s["id"], t["id"], pairs) for t in g):
+                g.append(s)
+                break
+        else:
+            groups.append([s])
+    f = 1.0
+    for g in groups:
+        f *= min(t["factor"] for t in g)
+    return max(0.5, f)
+
+
+def _together(a: int, b: int, pairs: dict[int, dict[int, dict]]) -> bool:
+    pa, pb = pairs.get(a, {}), pairs.get(b, {})
+    ab = (pa.get(b) or {}).get("sec", 0)
+    sa, sb = (pa.get(a) or {}).get("sec", 0), (pb.get(b) or {}).get("sec", 0)
+    return bool(sa and sb) and ab >= 0.5 * min(sa, sb)
+
+
 def apply_star_out(lines: dict, pairs: dict[int, dict[int, dict]], roles: dict[int, dict],
                    adv: dict[int, dict], cfg: dict) -> None:
-    """Attach ``extra["star"]`` (his main forward and the with/without
-    split) to defencemen, and move blended assists while that forward is
-    out (``extra["star"]["delta_pg"]``)."""
-    min_share = cfg.get("star_min_share", 0.4)
+    """Attach ``extra["stars"]`` (his key forwards with the with/without
+    split, best first) to defencemen, and while any are out move blended
+    assists (``extra["star_cut"]``)."""
+    min_share = cfg.get("star_min_share", 0.3)
     k_sec = cfg.get("star_k_sec", 3600)
     positions = {p: ln.position for p, ln in lines.items()}
+    quality = {p: (ln.blended.get("goals") or 0) + (ln.blended.get("assists") or 0)
+               for p, ln in lines.items()}
     latest: dict[str, str] = {}
     for r in roles.values():
         if r.get("team") and r.get("date"):
@@ -265,22 +307,25 @@ def apply_star_out(lines: dict, pairs: dict[int, dict[int, dict]], roles: dict[i
     for pid, ln in lines.items():
         if ln.position != "D" or pid not in pairs:
             continue
-        m = main_forward(pid, pairs[pid], positions, min_share)
-        if not m:
+        stars = []
+        for q, share in key_forwards(pid, pairs[pid], positions, min_share, quality):
+            ww = with_without(pairs[pid][pid], pairs[pid][q])
+            rf = regressed_factor(ww, k_sec)
+            stars.append({"id": q, "name": lines[q].name if q in lines else str(q),
+                          "share": share, **ww, "out": is_out(q, ln.team, roles, latest),
+                          "raw_factor": rf[0] if rf else None,
+                          "factor": rf[1] if rf else None})
+        if not stars:
             continue
-        q, share = m
-        ww = with_without(pairs[pid][pid], pairs[pid][q])
-        star = {"id": q, "name": lines[q].name if q in lines else str(q), "share": share,
-                **ww, "out": is_out(q, ln.team, roles, latest), "factor": None, "delta_pg": 0.0}
-        ln.extra["star"] = star
-        if not star["out"] or not ww["xgf60_all"] or ww["xgf60_without"] is None:
+        ln.extra["stars"] = stars
+        out = [s for s in stars if s["out"] and s["factor"] is not None]
+        if not out:
             continue
-        f = ww["xgf60_without"] / ww["xgf60_all"]
-        t = ww["sec_without"]
-        fr = min(1.5, max(0.5, 1 + (f - 1) * t / (t + k_sec)))
+        fr = combine(out, pairs)
         a = adv.get(pid) or {}
         tot = (ln.observed.get("assists") or 0) * ln.gp
         share5 = min(1.0, a["assists_5v5"] / tot) if a.get("assists_5v5") and tot else 0.6
         delta = (ln.blended.get("assists") or 0) * share5 * (fr - 1)
-        star.update(factor=fr, raw_factor=f, share_5v5=share5, delta_pg=delta)
+        ln.extra["star_cut"] = {"factor": fr, "share_5v5": share5, "delta_pg": delta,
+                                "out": [s["name"] for s in out]}
         ln.blended["assists"] = max(0.0, ln.blended["assists"] + delta)

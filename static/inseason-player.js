@@ -295,16 +295,22 @@
           ? ` (Based on ${Math.round(o.shots)} on-ice shots, at his real ${Number(o.shots_per60).toFixed(1)} a 60.)`
           : ` (Not enough tracked shifts yet, so on-ice shots assume a league-typical ${Number(o.shots_per60).toFixed(0)} a 60.)`));
     }
-    const st = i.star;
-    if (st && st.xgf60_with != null && st.xgf60_without != null) {
+    const few = (st) => st.sec_without < 1800;
+    const split = (st) => {
       const f = `<button type="button" class="plink" data-pid="${st.id}">${esc(st.name)}</button>`;
-      const split = `With ${f} (${Math.round(st.share * 100)}% of his 5v5 time) his team makes
-        ${Number(st.xgf60_with).toFixed(2)} xG a 60; without him, ${Number(st.xgf60_without).toFixed(2)}
-        (${Math.round(st.sec_without / 60)} minutes apart).`;
-      rows.push(st.out && st.factor != null
-        ? `<b>${esc(st.name)} is out.</b> ${split} Counted as ${Math.round(st.factor * 100)}% of his usual 5v5 chances,
-           moving his projection <span class="${cls(st.value_delta)}">${signed(st.value_delta, 2)}</span> ${esc(p.unit)} a game until he's back.`
-        : `Main forward: ${split}`);
+      return `${f} (${Math.round(st.share * 100)}% of his 5v5 time${st.out ? ", <b>out</b>" : ""}):
+        ${Number(st.xgf60_with).toFixed(2)} xG a 60 with him, ${Number(st.xgf60_without).toFixed(2)} without
+        (${Math.round(st.sec_without / 60)} minutes apart${few(st) ? ", too few to say much" : ""})`;
+    };
+    const stars = (i.stars || []).filter((st) => st.xgf60_with != null && st.xgf60_without != null);
+    if (stars.length) {
+      rows.push(`Key forwards: ${stars.map(split).join("; ")}.`);
+    }
+    const cut = i.star_cut;
+    if (cut) {
+      rows.push(`<b>${cut.out.map(esc).join(" and ")} ${cut.out.length > 1 ? "are" : "is"} out</b>, so his 5v5 chances are counted at
+        ${Math.round(cut.factor * 100)}% of usual, moving his projection <span class="${cls(cut.value_delta)}">${signed(cut.value_delta, 2)}</span>
+        ${esc(p.unit)} a game until ${cut.out.length > 1 ? "they're" : "he's"} back.`);
     }
     const x = i.onice_xg;
     if (x && x.xgf_pct != null && x.minutes >= 60) {
