@@ -1,11 +1,12 @@
 """Top defencemen by projected fantasy value per game, in a league's
 scoring, with the on-ice 5v5 numbers behind them.
 
-    uv run python -m tools.rank_d [--league kyle_12_points] [--top 25] [--pos D|F]
+    uv run python -m src.inseason.rank_d [--league kyle_12_points] [--top 25] [--pos D|F]
 
 Columns: value a game in your scoring; 5v5 xGF% and xGF/xGA per 60 with
 him on (tracked shifts, onice.py); the on-ice shooting adjustment to his
-assists a game; his line / PP unit.
+assists a game (with his own past on-ice SH% in the target); his line / PP
+unit; and, when his main forward is out, the cut to his assists a game.
 """
 from __future__ import annotations
 
@@ -38,9 +39,12 @@ def main(argv: list[str] | None = None) -> int:
         x = ln.extra.get("onice_xg") or {}
         o = ln.extra.get("onice") or {}
         adj = f"{o['delta_pg']:+.3f}" if o else "   -  "
+        st = ln.extra.get("star") or {}
+        note = (f"  no {st['name'].split()[-1]} ({st['delta_pg']:+.3f})"
+                if st.get("out") and st.get("factor") is not None else "")
         print(f"{i:>3}  {ln.name[:23]:<24}{(ln.team or "-"):<5}{ctx.scorer.per_game.get(ln.player_id, 0):6.2f}"
               f"  {pct(x.get('xgf_pct')):>6} {num(x.get('xgf60')):>5} {num(x.get('xga60')):>5}"
-              f"  {adj:>6}  {x.get('minutes', 0):5.0f}  {label(roles.get(ln.player_id)) or ''}")
+              f"  {adj:>6}  {x.get('minutes', 0):5.0f}  {label(roles.get(ln.player_id)) or ''}{note}")
     return 0
 
 

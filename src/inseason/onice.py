@@ -177,3 +177,110 @@ def summary(o: dict) -> dict:
             "xgf_pct": o["xgf"] / xt if xt else None,
             "gf": o["gf"], "ga": o["ga"],
             "gf_pct": o["gf"] / gt if gt else None}
+
+
+# ── a defenceman without his main forward ──────────────────────────────
+#
+# Most of a D's 5v5 assists come from the forwards he's out with, and a
+# lot of D play most of their minutes with one star (Makar with MacKinnon).
+# When that forward is out -- his team has played since his last game, or
+# he's been traded -- the D's chances don't stay where they were with him:
+#
+#   main forward   the forward with the most 5v5 seconds alongside him this
+#                  season, if that's at least ``star_min_share`` of his time
+#   f              his team's xGF/60 with him on WITHOUT that forward, over
+#                  his overall on-ice xGF/60
+#   regressed      1 + (f - 1) x T / (T + ``star_k_sec``), T = seconds
+#                  without him (a few shifts apart say little)
+#   change         blended assists x his 5v5 share of assists x (f' - 1)
+#
+# It applies only while the forward is out, so it lifts itself when he's
+# back in the lineup.
+
+def load_pairs(conn: sqlite3.Connection, season: int) -> dict[int, dict[int, dict]]:
+    """{pid: {mate: {sec, sf, ...}}} over this season's tallied games
+    (mate = pid is his own total)."""
+    out: dict[int, dict[int, dict]] = {}
+    try:
+        rows = conn.execute(
+            f"SELECT o.player_id, o.mate_id, {', '.join('SUM(o.' + c + ')' for c in COLS)}"
+            " FROM game_onice o JOIN schedule s ON s.game_id = o.game_id"
+            " WHERE s.season_id=? GROUP BY o.player_id, o.mate_id", (season,))
+        for r in rows:
+            out.setdefault(r[0], {})[r[1]] = dict(zip(COLS, r[2:]))
+    except sqlite3.OperationalError:
+        return {}
+    return out
+
+
+def with_without(own: dict, pair: dict) -> dict:
+    """xGF/60 with him on overall, with the mate and without him."""
+    def per60(x, sec):
+        return x / sec * 3600 if sec > 0 else None
+    sec_wo = own["sec"] - pair["sec"]
+    return {"sec_with": pair["sec"], "sec_without": sec_wo,
+            "xgf60_all": per60(own["xgf"], own["sec"]),
+            "xgf60_with": per60(pair["xgf"], pair["sec"]),
+            "xgf60_without": per60(own["xgf"] - pair["xgf"], sec_wo),
+            "xga60_with": per60(pair["xga"], pair["sec"]),
+            "xga60_without": per60(own["xga"] - pair["xga"], sec_wo)}
+
+
+def main_forward(pid: int, mates: dict[int, dict], positions: dict[int, str],
+                 min_share: float) -> tuple[int, float] | None:
+    own = mates.get(pid)
+    if not own or not own["sec"]:
+        return None
+    fwd = [(q, m["sec"]) for q, m in mates.items()
+           if q != pid and positions.get(q) not in (None, "D", "G")]
+    if not fwd:
+        return None
+    q, sec = max(fwd, key=lambda t: (t[1], -t[0]))
+    share = sec / own["sec"]
+    return (q, share) if share >= min_share else None
+
+
+def is_out(q: int, team: str | None, roles: dict[int, dict], latest: dict[str, str]) -> bool:
+    """He's missed his team's latest game, or no longer plays for it."""
+    r = roles.get(q)
+    if not r or not team:
+        return False
+    if r.get("team") and r["team"] != team:
+        return True
+    return bool(r.get("date")) and r["date"] < latest.get(team, "")
+
+
+def apply_star_out(lines: dict, pairs: dict[int, dict[int, dict]], roles: dict[int, dict],
+                   adv: dict[int, dict], cfg: dict) -> None:
+    """Attach ``extra["star"]`` (his main forward and the with/without
+    split) to defencemen, and move blended assists while that forward is
+    out (``extra["star"]["delta_pg"]``)."""
+    min_share = cfg.get("star_min_share", 0.4)
+    k_sec = cfg.get("star_k_sec", 3600)
+    positions = {p: ln.position for p, ln in lines.items()}
+    latest: dict[str, str] = {}
+    for r in roles.values():
+        if r.get("team") and r.get("date"):
+            latest[r["team"]] = max(latest.get(r["team"], ""), r["date"])
+    for pid, ln in lines.items():
+        if ln.position != "D" or pid not in pairs:
+            continue
+        m = main_forward(pid, pairs[pid], positions, min_share)
+        if not m:
+            continue
+        q, share = m
+        ww = with_without(pairs[pid][pid], pairs[pid][q])
+        star = {"id": q, "name": lines[q].name if q in lines else str(q), "share": share,
+                **ww, "out": is_out(q, ln.team, roles, latest), "factor": None, "delta_pg": 0.0}
+        ln.extra["star"] = star
+        if not star["out"] or not ww["xgf60_all"] or ww["xgf60_without"] is None:
+            continue
+        f = ww["xgf60_without"] / ww["xgf60_all"]
+        t = ww["sec_without"]
+        fr = min(1.5, max(0.5, 1 + (f - 1) * t / (t + k_sec)))
+        a = adv.get(pid) or {}
+        tot = (ln.observed.get("assists") or 0) * ln.gp
+        share5 = min(1.0, a["assists_5v5"] / tot) if a.get("assists_5v5") and tot else 0.6
+        delta = (ln.blended.get("assists") or 0) * share5 * (fr - 1)
+        star.update(factor=fr, raw_factor=f, share_5v5=share5, delta_pg=delta)
+        ln.blended["assists"] = max(0.0, ln.blended["assists"] + delta)

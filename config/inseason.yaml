@@ -158,7 +158,17 @@ advanced:
   onice_min_tracked_sec: 1200 # 5v5 seconds of tallied shifts before his real
                               # on-ice shot rate replaces the fallback (onice.py)
   onice_sh_pct_k_shots: {F: 1000, D: 2000}
-  career_sh_pct_k_shots: 100  # position-average shots mixed into a career SH%
+  # his own 5v5 on-ice SH% the past 3 seasons (vs league) pulls the target
+  # up or down by H / (H + k): H = his weighted past on-ice shots
+  onice_hist_k_shots: {F: 1500, D: 3000}
+  onice_hist_weights: [3, 2, 1]     # last season first
+  onice_hist_other_team_weight: 0.5 # seasons with another team
+  career_sh_pct_k_shots: 100
+  # a D whose main forward (>= star_min_share of his 5v5 time) is out:
+  # assists scale by his xGF/60 without that forward, regressed by
+  # seconds apart / (seconds apart + star_k_sec)
+  star_min_share: 0.4
+  star_k_sec: 3600  # position-average shots mixed into a career SH%
   # expected goals (xg.py): his xG per shot on goal this season is mixed into
   # the shooting % the projection starts from, with this many shots of the
   # preseason figure. Remove to show xG without changing projections.

@@ -96,7 +96,10 @@ def test_ingest_merges_traded_rows_and_loads():
     9000 and 3000. SAT% (.55 x 9000 + .45 x 3000)/12000 = .525; games add
     up to 15; 5v5 TOI per game (900 x 9000 + 600 x 3000)/12000 = 825."""
     conn = sqlite3.connect(":memory:")
-    assert advanced.ingest_advanced(conn, _Fetch(), 20262027, "2026-11-20") == {"advanced_rows": 2}
+    assert advanced.ingest_advanced(conn, _Fetch(), 20262027, "2026-11-20") == {
+        "advanced_rows": 2, "onice_hist_seasons": 3}
+    # past seasons are fetched once
+    assert advanced.ingest_onice_hist(conn, _Fetch(), 20262027) == 0
     a = advanced.load_advanced(conn, 20262027)
     assert a[1]["sat_pct"] == pytest.approx(0.525)
     assert a[1]["gp"] == 15 and a[1]["toi_5v5_pg"] == pytest.approx(825)
@@ -165,3 +168,47 @@ def test_apply_uses_the_linemate_baseline():
     assert o["basis"] == "linemates" and o["baseline"] == 0.11
     assert o["delta_pg"] == pytest.approx(-0.012183, abs=1e-6)
     assert o["mates"] == [{"id": 2, "name": "P", "share": 0.4}]
+
+
+# ── on-ice SH% history (finishing the linemate mix doesn't capture) ────
+
+def test_past_seasons():
+    assert advanced.past_seasons(20262027) == [20252026, 20242025, 20232024]
+
+
+def test_history_weights_seasons_and_other_team():
+    """Two past seasons at 20 x 900 s 5v5: 300 min x 28/60 = 140 shots each.
+    Last season (w 3/3 = 1) at 12% vs league 8% = 1.5; two seasons back on
+    another team (w 2/3 x .5 = 1/3) at 8% vs 8% = 1. Ratio = (140 x 1.5 +
+    46.667 x 1) / 186.667 = 1.375; shots = 186.667."""
+    recs = [{"season": 20252026, "gp": 20, "toi_5v5_pg": 900, "onice_sh_pct": 0.12,
+             "team": "COL", "league": 0.08},
+            {"season": 20242025, "gp": 20, "toi_5v5_pg": 900, "onice_sh_pct": 0.08,
+             "team": "NJD", "league": 0.08},
+            {"season": 20202021, "gp": 20, "toi_5v5_pg": 900, "onice_sh_pct": 0.5,
+             "team": "COL", "league": 0.08}]                       # too old: ignored
+    h = advanced.history(recs, "COL", {}, 20262027)
+    assert h["ratio"] == pytest.approx(1.375) and h["shots"] == pytest.approx(186.6667, abs=1e-3)
+    assert [s["season"] for s in h["seasons"]] == [20252026, 20242025]
+    assert advanced.history([], "COL", {}, 20262027) is None
+
+
+def test_history_moves_target_and_softens_the_cut():
+    """Same skater as test_onice_assists (actual 12%, league 8%, S = 140,
+    D k = 2000 here via F k = 1000 for a C). History ratio 1.5 over 3000
+    shots, kh = 1500 -> w = 2/3; target = 1/3 x .08 + 2/3 x .12 = .10667.
+    r = (.10667 x 1000 + .12 x 140)/1140 = .108304; expected 10 x
+    .108304/.12 = 9.02534; delta = -.97466/60 = -.016244 (vs -.048733
+    with the linemate/league target alone)."""
+    a = {"gp": 20, "toi_5v5_pg": 900, "onice_sh_pct": 0.12, "assists_5v5": 10}
+    cfg = {"onice_shots_per_60": 28, "onice_sh_pct_k_shots": {"F": 1000, "D": 2000},
+           "onice_hist_k_shots": {"F": 1500, "D": 3000}}
+    ln = Line(1, "P", "C", "AAA", 20, {}, {}, {"assists": 0.5})
+    plain = advanced.onice_assists(ln, a, 0.08, cfg, 40)
+    o = advanced.onice_assists(ln, a, 0.08, cfg, 40, None, None,
+                               {"ratio": 1.5, "shots": 3000, "seasons": []})
+    assert o["history"]["weight"] == pytest.approx(2 / 3)
+    assert o["baseline"] == pytest.approx(0.106667, abs=1e-6)
+    assert o["linemate_baseline"] == 0.08
+    assert o["delta_pg"] == pytest.approx(-0.016244, abs=1e-6)
+    assert plain["delta_pg"] < o["delta_pg"] < 0

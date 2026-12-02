@@ -188,8 +188,10 @@ def build_context(db_path: str, league: LeagueConfig,
         adv = load_advanced(conn, season)
         acfg = icfg.get("advanced") or {}
         from .onice import load_onice
+        from .advanced import load_hist
         apply_advanced(lines, adv, acfg, icfg.get("skater_k_games") or {},
-                       load_inputs(conn, season, adv, acfg), load_onice(conn, season))
+                       load_inputs(conn, season, adv, acfg), load_onice(conn, season),
+                       load_hist(conn, season), season)
         # expected goals: shot quality into the shooting % the projection
         # starts from (xg.py)
         from .xg import apply as apply_xg, player_xg
@@ -208,6 +210,9 @@ def build_context(db_path: str, league: LeagueConfig,
         roles = load_roles(conn, as_of)
         # ice time from here on (line / PP changes) scales the blended rates
         apply_deployment(lines, roles, skaters, icfg.get("deployment") or {})
+        # a D whose main forward is out loses some 5v5 assists (onice.py)
+        from .onice import apply_star_out, load_pairs
+        apply_star_out(lines, load_pairs(conn, season), roles, adv, acfg)
         games = [tuple(r) for r in conn.execute(
             "SELECT game_date, home_abbrev, away_abbrev FROM schedule"
             " WHERE season_id=? AND game_type=2 ORDER BY game_date, game_id",
