@@ -363,7 +363,7 @@ def test_rank_goalies(capsys):
     ctx = SimpleNamespace(lines={30: ln}, scorer=SimpleNamespace(per_game={30: 3.0}))
     assert rank_d.goalies(ctx, 5) == 0
     row = next(r for r in capsys.readouterr().out.splitlines() if "Goalie" in r and "BBB" in r)
-    assert "0.900 0.880  +6.0" in row and "0.900  +0.70" in row and "0.907 0.901" in row
+    assert "0.900 0.880  +6.0" in row and "0.900  +0.26" in row and "0.902 0.901" in row
 
 
 def test_linemate_out_never_raises_by_default():

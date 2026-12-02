@@ -37,11 +37,13 @@ def test_apply_replaces_save_pct_and_redoes_saves_and_ga():
               {"save_pct": 0.901, "shots_against": 28.0, "saves": 25.228, "goals_against": 2.772,
                "wins": 0.5, "shutouts": 0.05})
     lines = {30: ln}
+    # the only goalie: his projection is the average, so prior skill 0;
+    # skill = 6 / 2300 = .0026087 -> .899737 + .0026087 = .902346
     gsax.apply(lines, {30: G}, {"BBB": TEAM}, LEAGUE, {"goalie_team_xsv_k_shots": 1500})
     b = ln.blended
-    assert b["save_pct"] == pytest.approx(0.906694, abs=1e-6)
-    assert b["saves"] == pytest.approx(28 * 0.906694, abs=1e-4)
-    assert b["goals_against"] == pytest.approx(28 * (1 - 0.906694), abs=1e-4)
+    assert b["save_pct"] == pytest.approx(0.902346, abs=1e-6)
+    assert b["saves"] == pytest.approx(28 * 0.902346, abs=1e-4)
+    assert b["goals_against"] == pytest.approx(28 * (1 - 0.902346), abs=1e-4)
     assert ln.extra["gsax"]["blend_save_pct"] == 0.901
     # switched off: untouched
     ln2 = Line(30, "Goalie", "G", "BBB", 10, {"save_pct": 0.905}, {}, {"save_pct": 0.901})
@@ -126,3 +128,16 @@ def test_shootout_and_official_league():
     goalies, _, league = gsax.load(conn, 20262027)
     assert goalies[30]["ga"] == 0 and goalies[30]["sog"] == 1
     assert league["official_sv"] == pytest.approx(0.905)
+
+
+def test_prior_skill_against_average_projection():
+    """Two goalies with projections .910 and .900, 300 and 100 shots: mean
+    .9075. The .900 goalie's prior skill is -.0075, not -.005 against an
+    official .905."""
+    a = Line(30, "A", "G", "BBB", 10, {"save_pct": 0.910}, {}, {"save_pct": 0.9, "shots_against": 28})
+    b = Line(31, "B", "G", "BBB", 10, {"save_pct": 0.900}, {}, {"save_pct": 0.9, "shots_against": 28})
+    lg = dict(LEAGUE, official_sv=0.905)
+    gsax.apply({30: a, 31: b}, {30: G, 31: {"sog": 100, "ga": 10, "xga": 10.0}}, {"BBB": TEAM}, lg, {})
+    assert b.extra["gsax"]["prior_mean"] == pytest.approx(0.9075)
+    assert b.extra["gsax"]["prior_skill"] == pytest.approx(-0.0075)
+    assert a.extra["gsax"]["prior_skill"] == pytest.approx(0.0025)

@@ -20,8 +20,10 @@ in net), this season:
                     k = ``goalie_team_xsv_k_shots`` (all the team's goalies)
   skill             GSAx per SOG from here: (prior skill x k + GSAx) /
                     (k + SOG), k = ``goalie_gsax_k_shots``; prior skill = his
-                    preseason save % minus this season's official league
-                    save % (stats API)
+                    preseason save % minus the goalies' average preseason
+                    save % (weighted by shots faced), so it centres on zero
+                    even when the projections sit above or below this
+                    season's league level
   save %            team quality + skill + (official league save % - play-
                     by-play league save %: the two count shots a little
                     differently); saves and goals against follow from it
@@ -142,7 +144,10 @@ def split(g: dict, team: dict | None, league: dict, prior_sv: float, cfg: dict) 
     t = team or {"sog": 0, "xga": 0.0}
     team_xsv = 1 - (lg_xrate * k_team + t["xga"]) / (k_team + t["sog"])
     gsax = g["xga"] - g["ga"]
-    prior_skill = prior_sv - official
+    # preseason skill: his projection against the goalies' average
+    # projection (the projections can sit above or below this season's
+    # league level as a group; that level comes from ``official``)
+    prior_skill = prior_sv - league.get("prior_mean", official)
     skill = (prior_skill * k_skill + gsax) / (k_skill + g["sog"])
     sv = min(0.95, max(0.85, team_xsv + offset + skill))
     return {"sog": g["sog"], "ga": g["ga"], "xga": g["xga"], "gsax": gsax,
@@ -150,6 +155,7 @@ def split(g: dict, team: dict | None, league: dict, prior_sv: float, cfg: dict) 
             "team_sog": t["sog"], "team_xsv": team_xsv,
             "league_sv": lg_sv, "league_xsv": 1 - lg_xrate,
             "official_sv": official, "offset": offset,
+            "prior_mean": league.get("prior_mean"),
             "prior_skill": prior_skill, "skill": skill, "save_pct": sv}
 
 
@@ -158,6 +164,15 @@ def apply(lines: dict, goalies: dict, teams: dict, league: dict, cfg: dict) -> N
     and goals against); attach ``extra["gsax"]``."""
     if not cfg.get("goalie_gsax", True):
         return
+    # the goalies' average preseason save %, weighted by shots faced
+    num = den = 0.0
+    for pid, g in goalies.items():
+        ln = lines.get(pid)
+        if ln is not None and ln.is_goalie and ln.prior.get("save_pct") and g.get("sog"):
+            num += ln.prior["save_pct"] * g["sog"]
+            den += g["sog"]
+    if den:
+        league = dict(league, prior_mean=num / den)
     for pid, g in goalies.items():
         ln = lines.get(pid)
         if ln is None or not ln.is_goalie:
