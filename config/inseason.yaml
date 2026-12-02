@@ -164,10 +164,10 @@ advanced:
   onice_hist_weights: [3, 2, 1]     # last season first
   onice_hist_other_team_weight: 0.5 # seasons with another team
   career_sh_pct_k_shots: 100
-  # a D whose main forward (>= star_min_share of his 5v5 time) is out:
-  # assists scale by his xGF/60 without that forward, regressed by
+  # a D's key forwards (each >= star_min_share of his 5v5 time); while one
+  # is out his assists scale by xGF/60 without that forward, regressed by
   # seconds apart / (seconds apart + star_k_sec)
-  star_min_share: 0.4
+  star_min_share: 0.3
   star_k_sec: 3600  # position-average shots mixed into a career SH%
   # expected goals (xg.py): his xG per shot on goal this season is mixed into
   # the shooting % the projection starts from, with this many shots of the

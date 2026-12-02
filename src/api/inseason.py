@@ -277,15 +277,16 @@ def _projection_inputs(ctx, pid: int, start: str) -> dict:
     from src.inseason.evaluate import goalie_share
     ln = ctx.lines[pid]
     out: dict = {"sh_pct": ln.extra.get("sh_pct"), "deploy": None, "b2b": [], "onice": None,
-                 "onice_xg": ln.extra.get("onice_xg"), "star": None}
+                 "onice_xg": ln.extra.get("onice_xg"), "stars": ln.extra.get("stars") or [],
+                 "star_cut": None}
     on = ln.extra.get("onice")
     if on:
         out["onice"] = {**on, "value_delta": ctx.scorer.value_stats(
             pid, ln.position, {"assists": on["delta_pg"]}) - ctx.scorer.value_stats(pid, ln.position, {})}
-    star = ln.extra.get("star")
-    if star:
-        out["star"] = {**star, "value_delta": ctx.scorer.value_stats(
-            pid, ln.position, {"assists": star["delta_pg"]}) - ctx.scorer.value_stats(pid, ln.position, {})}
+    cut = ln.extra.get("star_cut")
+    if cut:
+        out["star_cut"] = {**cut, "value_delta": ctx.scorer.value_stats(
+            pid, ln.position, {"assists": cut["delta_pg"]}) - ctx.scorer.value_stats(pid, ln.position, {})}
     dep = ln.extra.get("deploy")
     if dep:
         val = lambda st: ctx.scorer.value_stats(pid, ln.position, st)  # noqa: E731

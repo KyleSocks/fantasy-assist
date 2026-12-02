@@ -210,7 +210,7 @@ def build_context(db_path: str, league: LeagueConfig,
         roles = load_roles(conn, as_of)
         # ice time from here on (line / PP changes) scales the blended rates
         apply_deployment(lines, roles, skaters, icfg.get("deployment") or {})
-        # a D whose main forward is out loses some 5v5 assists (onice.py)
+        # a D whose key forwards are out loses some 5v5 assists (onice.py)
         from .onice import apply_star_out, load_pairs
         apply_star_out(lines, load_pairs(conn, season), roles, adv, acfg)
         games = [tuple(r) for r in conn.execute(
