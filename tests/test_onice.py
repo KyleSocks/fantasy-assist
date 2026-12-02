@@ -151,3 +151,72 @@ def test_deployment_tallies_inline_when_shots_are_in():
     f.urls.clear()
     assert onice.ingest_onice(conn, f, 20262027, "2026-11-05") == {"onice_games": 0}
     assert f.urls == []
+
+
+# ── D without his main forward ─────────────────────────────────────────
+
+def _d(pid=11, team="COL"):
+    return Line(pid, "Dee", "D", team, 20, {}, {"assists": 0.5}, {"assists": 0.5})
+
+
+def _f(pid=1, team="COL"):
+    return Line(pid, "Fwd", "C", team, 20, {}, {}, {"assists": 0.6})
+
+
+def _pairs():
+    """D 11: 36,000 s 5v5 (10 h) with 30 xGF; 24,000 s with forward 1
+    (2/3) for 24 xGF, so without him 12,000 s for 6 xGF. Forward 2: 6,000 s."""
+    z = dict.fromkeys(COLS_, 0)
+    return {11: {11: {**z, "sec": 36000, "xgf": 30.0, "xga": 20.0},
+                 1: {**z, "sec": 24000, "xgf": 24.0, "xga": 12.0},
+                 2: {**z, "sec": 6000, "xgf": 3.0, "xga": 3.0},
+                 12: {**z, "sec": 30000, "xgf": 25.0, "xga": 18.0}}}   # his D partner
+
+
+COLS_ = onice.COLS
+
+
+def test_with_without_and_main_forward():
+    p = _pairs()
+    ww = onice.with_without(p[11][11], p[11][1])
+    # all: 30/10 h = 3.0; with: 24/6.667 h = 3.6; without: 6/3.333 h = 1.8
+    assert ww["xgf60_all"] == pytest.approx(3.0) and ww["xgf60_with"] == pytest.approx(3.6)
+    assert ww["xgf60_without"] == pytest.approx(1.8) and ww["sec_without"] == 12000
+    pos = {11: "D", 12: "D", 1: "C", 2: "L"}
+    assert onice.main_forward(11, p[11], pos, 0.4) == (1, pytest.approx(2 / 3))
+    assert onice.main_forward(11, p[11], pos, 0.7) is None       # partner D doesn't count
+
+
+def test_star_out_cuts_assists_only_while_out():
+    """f = 1.8/3.0 = .6; T = 12,000 s, k = 3,600 -> f' = 1 - .4 x 12000/15600
+    = .692308. 5v5 share: 6 of 10 assists = .6. Change = .5 x .6 x
+    (.692308 - 1) = -.092308 a game."""
+    roles = {1: {"team": "COL", "date": "2026-11-20"},      # missed the 11-24 game
+             11: {"team": "COL", "date": "2026-11-24"}}
+    lines = {11: _d(), 1: _f()}
+    adv = {11: {"assists_5v5": 6}}
+    cfg = {"star_min_share": 0.4, "star_k_sec": 3600}
+    onice.apply_star_out(lines, _pairs(), roles, adv, cfg)
+    s = lines[11].extra["star"]
+    assert s["out"] and s["name"] == "Fwd" and s["factor"] == pytest.approx(0.692308, abs=1e-6)
+    assert s["delta_pg"] == pytest.approx(-0.092308, abs=1e-6)
+    assert lines[11].blended["assists"] == pytest.approx(0.407692, abs=1e-6)
+    # he's back: split still shown, no change
+    roles[1]["date"] = "2026-11-24"
+    lines = {11: _d(), 1: _f()}
+    onice.apply_star_out(lines, _pairs(), roles, adv, cfg)
+    assert lines[11].extra["star"]["out"] is False and lines[11].blended["assists"] == 0.5
+    # traded away counts as out
+    roles[1]["team"] = "SJS"
+    lines = {11: _d(), 1: _f()}
+    onice.apply_star_out(lines, _pairs(), roles, adv, cfg)
+    assert lines[11].extra["star"]["out"] is True
+
+
+def test_star_load_pairs_from_db():
+    conn = _db()
+    conn.execute("INSERT INTO schedule VALUES (1, 20262027, '2026-11-01', 'A', 'B', 2)")
+    _store_shots(conn, 1)
+    onice.store_game(conn, 1, game(), POS)
+    p = onice.load_pairs(conn, 20262027)
+    assert p[1][1]["sec"] == 980 and p[1][11]["sec"] == 980 and 4 not in p[1]

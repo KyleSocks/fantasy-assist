@@ -281,14 +281,30 @@
         ? ` (mostly ${o.mates.slice(0, 3).map((m) => `<button type="button" class="plink" data-pid="${m.id}">${esc(m.name)}</button>`).join(", ")})`
         : "";
       const base = o.basis === "linemates"
-        ? `The players he's been out with${who} usually shoot <b>${pc(o.baseline)}</b> (career, at 5v5 levels; league ${pc(o.league)}).`
+        ? `The players he's been out with${who} usually shoot <b>${pc(o.linemate_baseline ?? o.baseline)}</b> (career, at 5v5 levels; league ${pc(o.league)}).`
         : `No linemate data yet, so it's compared with the league average, ${pc(o.league)}.`;
-      rows.push(`Assists: linemates shoot <b>${pc(o.pct)}</b> at 5v5 with him on the ice. ${base}
+      const h = o.history;
+      const hist = h && h.weight > 0.01
+        ? ` His own record the last ${h.seasons.length} season${h.seasons.length === 1 ? "" : "s"}: on-ice ${h.seasons.map((x) => pc(x.pct)).join(", ")}
+           (${Number(h.ratio).toFixed(2)}x league), which counts ${Math.round(h.weight * 100)}%, so the bar is <b>${pc(o.baseline)}</b>.`
+        : "";
+      rows.push(`Assists: linemates shoot <b>${pc(o.pct)}</b> at 5v5 with him on the ice. ${base}${hist}
         The gap mostly doesn't last, so it's counted as ${pc(o.regressed)}: ${o.assists_5v5} assists at 5v5 are worth
         ${Number(o.expected_5v5).toFixed(1)}, moving his projection <span class="${cls(o.value_delta)}">${signed(o.value_delta, 2)}</span> ${esc(p.unit)} a game.`
         + (o.shots_basis === "tracked"
           ? ` (Based on ${Math.round(o.shots)} on-ice shots, at his real ${Number(o.shots_per60).toFixed(1)} a 60.)`
           : ` (Not enough tracked shifts yet, so on-ice shots assume a league-typical ${Number(o.shots_per60).toFixed(0)} a 60.)`));
+    }
+    const st = i.star;
+    if (st && st.xgf60_with != null && st.xgf60_without != null) {
+      const f = `<button type="button" class="plink" data-pid="${st.id}">${esc(st.name)}</button>`;
+      const split = `With ${f} (${Math.round(st.share * 100)}% of his 5v5 time) his team makes
+        ${Number(st.xgf60_with).toFixed(2)} xG a 60; without him, ${Number(st.xgf60_without).toFixed(2)}
+        (${Math.round(st.sec_without / 60)} minutes apart).`;
+      rows.push(st.out && st.factor != null
+        ? `<b>${esc(st.name)} is out.</b> ${split} Counted as ${Math.round(st.factor * 100)}% of his usual 5v5 chances,
+           moving his projection <span class="${cls(st.value_delta)}">${signed(st.value_delta, 2)}</span> ${esc(p.unit)} a game until he's back.`
+        : `Main forward: ${split}`);
     }
     const x = i.onice_xg;
     if (x && x.xgf_pct != null && x.minutes >= 60) {

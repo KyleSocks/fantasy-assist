@@ -32,7 +32,14 @@ he actually plays with usually shoot:
                  from shift charts + play-by-play (onice.py); until he has
                  ``onice_min_tracked_sec`` of tallied 5v5 time, the
                  league-typical ``onice_shots_per_60``
-  regressed SH%  r = (baseline x k + actual x S) / (k + S), k by position
+  his history    his own 5v5 on-ice SH% the past three seasons, as a ratio
+                 to each season's league average (weights
+                 ``onice_hist_weights``, seasons on another team down-
+                 weighted). Some players beat their linemate baseline every
+                 year (finishing / passing the mix doesn't see), so the
+                 target moves toward league x that ratio by H / (H +
+                 ``onice_hist_k_shots``), H = his weighted past on-ice shots
+  regressed SH%  r = (target x k + actual x S) / (k + S), k by position
                  (``onice_sh_pct_k_shots``; defencemen higher, their on-ice
                  SH% is even less theirs)
   expected A5    5v5 assists x r / actual
@@ -59,6 +66,10 @@ CREATE TABLE IF NOT EXISTS skater_advanced (
     onice_sh_pct REAL, onice_sv_pct REAL, pdo REAL, oz_start_pct REAL,
     goals_5v5 INTEGER, assists_5v5 INTEGER, primary_assists_5v5 INTEGER,
     points_per60_5v5 REAL, ishots_per60 REAL, isat_per60 REAL);
+CREATE TABLE IF NOT EXISTS skater_onice_hist (
+    player_id INTEGER NOT NULL, season_id INTEGER NOT NULL, gp INTEGER,
+    toi_5v5_pg REAL, onice_sh_pct REAL, team TEXT,
+    PRIMARY KEY (player_id, season_id));
 CREATE TABLE IF NOT EXISTS goalie_advanced (
     player_id INTEGER PRIMARY KEY, season_id INTEGER, gs INTEGER,
     quality_starts INTEGER, qs_pct REAL, shots_against_per60 REAL,
@@ -134,7 +145,97 @@ def ingest_advanced(conn: sqlite3.Connection, fetcher, season: int, as_of: str) 
     conn.execute("DELETE FROM goalie_advanced")
     conn.executemany(f"INSERT INTO skater_advanced VALUES ({','.join('?' * 17)})", rows)
     conn.executemany("INSERT INTO goalie_advanced VALUES (?,?,?,?,?,?,?)", grows)
-    return {"advanced_rows": len(rows) + len(grows)}
+    return {"advanced_rows": len(rows) + len(grows),
+            "onice_hist_seasons": ingest_onice_hist(conn, fetcher, season)}
+
+
+HIST_SEASONS = 3
+
+
+def past_seasons(season: int, n: int = HIST_SEASONS) -> list[int]:
+    """The n seasons before ``season``, most recent first (20262027 ->
+    20252026, 20242025, ...)."""
+    out, s = [], season
+    for _ in range(n):
+        s -= 10001
+        out.append(s)
+    return out
+
+
+def ingest_onice_hist(conn: sqlite3.Connection, fetcher, season: int) -> int:
+    """5v5 on-ice SH% for the past ``HIST_SEASONS`` seasons, fetched once
+    per season (finished seasons don't change). Returns seasons fetched."""
+    from .ingest import _BASE, _FILTER
+    conn.executescript(SCHEMA)
+    have = {s for (s,) in conn.execute("SELECT DISTINCT season_id FROM skater_onice_hist")}
+    n = 0
+    for s in past_seasons(season):
+        if s in have:
+            continue
+        rows = _merge(fetcher.get_paged(f"{_BASE}/skater/scoringRates{_FILTER}",
+                                        "adv_skater_scoring_rates", s), "timeOnIcePerGame5v5")
+        conn.executemany("INSERT OR REPLACE INTO skater_onice_hist VALUES (?,?,?,?,?,?)", [
+            (pid, s, r.get("gamesPlayed"), r.get("timeOnIcePerGame5v5"),
+             r.get("onIceShootingPct5v5"), (r.get("teamAbbrevs") or "").split(",")[-1].strip() or None)
+            for pid, r in rows.items()])
+        n += bool(rows)
+    return n
+
+
+def load_hist(conn: sqlite3.Connection, season: int) -> dict[int, list[dict]]:
+    """{pid: [{season, gp, toi_5v5_pg, onice_sh_pct, team, league}]} over
+    the past seasons; ``league`` = that season's ice-time-weighted 5v5
+    on-ice SH%."""
+    try:
+        rows = list(conn.execute(
+            "SELECT player_id, season_id, gp, toi_5v5_pg, onice_sh_pct, team"
+            " FROM skater_onice_hist WHERE season_id IN (%s)"
+            % ",".join("?" * HIST_SEASONS), past_seasons(season)))
+    except sqlite3.OperationalError:
+        return {}
+    by_season: dict[int, dict[int, dict]] = {}
+    for pid, s, gp, toi, pct, team in rows:
+        by_season.setdefault(s, {})[pid] = {"gp": gp, "toi_5v5_pg": toi, "onice_sh_pct": pct,
+                                            "team": team}
+    out: dict[int, list[dict]] = {}
+    for s, recs in by_season.items():
+        lg = league_onice(recs)
+        if lg is None:
+            continue
+        for pid, r in recs.items():
+            out.setdefault(pid, []).append({"season": s, "league": lg, **r})
+    return out
+
+
+def history(recs: list[dict], team: str | None, cfg: dict, season: int) -> dict | None:
+    """His past on-ice SH% relative to each season's league average, as
+    {"ratio", "shots"}: seasons weighted by ``onice_hist_weights`` (most
+    recent first) x his estimated on-ice shots that season
+    (gp x 5v5 minutes x ``onice_shots_per_60``), seasons on another team
+    by ``onice_hist_other_team_weight``. None without usable seasons."""
+    weights = cfg.get("onice_hist_weights") or [3, 2, 1]
+    other = cfg.get("onice_hist_other_team_weight", 0.5)
+    rate = cfg.get("onice_shots_per_60", 28.0)
+    top = max(weights)
+    num = den = raw_shots = 0.0
+    used = []
+    order = past_seasons(season, len(weights))
+    for r in recs:
+        if r["season"] not in order or not r.get("onice_sh_pct") or not r.get("gp") \
+                or not r.get("toi_5v5_pg"):
+            continue
+        shots = r["gp"] * r["toi_5v5_pg"] / 60 * rate / 60
+        w = weights[order.index(r["season"])] / top
+        if team and r.get("team") and r["team"] != team:
+            w *= other
+        num += w * shots * r["onice_sh_pct"] / r["league"]
+        den += w * shots
+        raw_shots += shots
+        used.append({"season": r["season"], "pct": r["onice_sh_pct"], "league": r["league"],
+                     "team": r.get("team")})
+    if den <= 0:
+        return None
+    return {"ratio": num / den, "shots": den, "raw_shots": raw_shots, "seasons": used}
 
 
 def load_advanced(conn: sqlite3.Connection, season: int) -> dict[int, dict]:
@@ -247,12 +348,15 @@ def linemate_baselines(prs: dict[int, dict[int, int]], car: dict, positions: dic
 
 
 def onice_assists(line: Line, a: dict, league: float, cfg: dict, k_assists: float,
-                  baseline: float | None = None, tracked: dict | None = None) -> dict | None:
+                  baseline: float | None = None, tracked: dict | None = None,
+                  hist: dict | None = None) -> dict | None:
     """The assist adjustment for one skater (module docstring), or None.
     ``baseline``: what his linemates usually shoot (None: league average).
     ``tracked``: his own on-ice 5v5 totals (onice.load_onice); with at least
     ``onice_min_tracked_sec`` of them, his real on-ice shots-for rate sets S
-    instead of the league-typical ``onice_shots_per_60``."""
+    instead of the league-typical ``onice_shots_per_60``. ``hist``: his past
+    seasons (history()); moves the target toward his own track record by
+    hist shots / (hist shots + ``onice_hist_k_shots``)."""
     actual, a5, gp = a.get("onice_sh_pct"), a.get("assists_5v5"), a.get("gp") or 0
     if not actual or not a5 or not gp or not a.get("toi_5v5_pg"):
         return None
@@ -266,12 +370,24 @@ def onice_assists(line: Line, a: dict, league: float, cfg: dict, k_assists: floa
         shots_basis = "league"
     shots = minutes * rate / 60
     ks = cfg.get("onice_sh_pct_k_shots") or {}
-    k = ks.get("D" if line.position == "D" else "F", 1000)
-    target = league if baseline is None else baseline
+    pos = "D" if line.position == "D" else "F"
+    k = ks.get(pos, 1000)
+    target = base_target = league if baseline is None else baseline
+    hist_w = 0.0
+    if hist:
+        # his own past seasons, shrunk toward what his current linemates
+        # predict: a skater who beats that baseline every year keeps some
+        # of it (finishing / passing the linemate mix doesn't capture)
+        kh = (cfg.get("onice_hist_k_shots") or {}).get(pos, 3000 if pos == "D" else 1500)
+        hist_w = hist["shots"] / (hist["shots"] + kh)
+        target = (1 - hist_w) * base_target + hist_w * league * hist["ratio"]
     reg = (target * k + actual * shots) / (k + shots)
     expected = a5 * reg / actual
     delta = (expected - a5) / (k_assists + gp)
     return {"pct": actual, "league": league, "baseline": target,
+            "linemate_baseline": base_target,
+            "history": ({"ratio": hist["ratio"], "weight": hist_w, "seasons": hist["seasons"]}
+                        if hist else None),
             "basis": "league" if baseline is None else "linemates",
             "regressed": reg, "shots": shots, "shots_basis": shots_basis,
             "shots_per60": rate,
@@ -280,7 +396,8 @@ def onice_assists(line: Line, a: dict, league: float, cfg: dict, k_assists: floa
 
 def apply(lines: dict[int, Line], adv: dict[int, dict], cfg: dict, k_games: dict,
           bases: dict[int, dict] | None = None,
-          tracked: dict[int, dict] | None = None) -> None:
+          tracked: dict[int, dict] | None = None,
+          hist: dict[int, list[dict]] | None = None, season: int | None = None) -> None:
     """Attach ``extra["adv"]`` to every player with advanced stats and, when
     ``onice_sh_pct_k_shots`` is set, move skaters' blended assists for
     on-ice shooting luck (``extra["onice"]``). ``bases``: linemate_baselines
@@ -302,8 +419,9 @@ def apply(lines: dict[int, Line], adv: dict[int, dict], cfg: dict, k_games: dict
         if ln.is_goalie or lg is None or not cfg.get("onice_sh_pct_k_shots"):
             continue
         b = bases.get(pid)
+        h = history(hist[pid], ln.team, cfg, season) if hist and season and pid in hist else None
         o = onice_assists(ln, a, lg, cfg, k_games.get("assists", 40),
-                          b["baseline"] if b else None, tracked.get(pid))
+                          b["baseline"] if b else None, tracked.get(pid), h)
         if o is None:
             continue
         if b:
