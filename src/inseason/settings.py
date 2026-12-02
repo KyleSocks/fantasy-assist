@@ -66,8 +66,10 @@ GROUPS = [
         F("advanced.onice_sh_pct_k_shots.D", "On-ice SH% K (defence)", "same for defencemen", "int", 0, 10000),
         F("advanced.career_sh_pct_k_shots", "Career SH% K", "position-average shots mixed into a short career",
           "int", 0, 2000),
-        F("advanced.onice_shots_per_60", "5v5 shots for per 60", "league-typical, to estimate on-ice shots",
-          "float", 10, 50, 0.5),
+        F("advanced.onice_shots_per_60", "5v5 shots for per 60",
+          "league-typical, used until a player has enough tracked on-ice shots", "float", 10, 50, 0.5),
+        F("advanced.onice_min_tracked_sec", "Tracked on-ice time needed",
+          "5v5 seconds from shift charts before his real on-ice shot rate is used", "int", 0, 36000),
     ]),
     ("Keep, drop and stream", None, [
         F("hold_margin", "HOLD margin", "this much above the free-agent bar is always a HOLD", "float", 0, 1, 0.01),

@@ -135,12 +135,12 @@ def test_ingest_fetches_only_new_recent_games():
     # deployment for the last 5 (3..7); pair seconds for those plus the
     # older games, newest first (2, 1)
     assert lines.ingest_deployment(conn, f, 20262027, "2026-11-08") == {
-        "deployment_games": 5, "pair_games": 7}
+        "deployment_games": 5, "pair_games": 7, "onice_inline_games": 0}
     assert [u.rsplit("=", 1)[1] for u in f.urls] == ["3", "4", "5", "6", "7", "2", "1"]
     assert {g for (g,) in conn.execute("SELECT DISTINCT game_id FROM game_pairs")} == set(range(1, 8))
     f.urls.clear()
     assert lines.ingest_deployment(conn, f, 20262027, "2026-11-08") == {
-        "deployment_games": 0, "pair_games": 0}
+        "deployment_games": 0, "pair_games": 0, "onice_inline_games": 0}
     assert f.urls == []                                   # nothing new
     assert lines.ingest_toi_windows(conn, f, 20262027, "2026-11-16")["toi_windows"] == 2
     assert 'gameDate>="2026-11-09"' in f.urls[0] and 'gameDate<="2026-11-15 23:59:59"' in f.urls[0]

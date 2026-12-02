@@ -86,14 +86,13 @@ def _sec(mmss: str) -> int:
 
 # ── one game ──────────────────────────────────────────────────────────
 
-def game_units(shifts: list[dict], positions: dict[int, str]) -> dict[int, dict]:
-    """Line, PP unit and linemates per skater for one game.
+def on_ice(shifts: list[dict], positions: dict[int, str]):
+    """Who is on the ice each second of regulation, from a shift chart.
 
-    ``shifts``: rows of the shift-chart report (typeCode 517 = a shift;
-    others are goal events and are ignored). ``positions``: player id ->
-    C / L / R / D / G; a player missing from it who is on the ice for a
-    whole period is taken to be a goalie.
-    """
+    Returns (on, team_of, periods, goalies, teams): ``on[(period, team)]``
+    is a list of PERIOD_SEC sets of player ids (second t = [t, t+1));
+    goalies are found by position, or by a whole-period shift when the
+    position is unknown. Used by game_units and onice.tally."""
     on: dict[tuple[int, str], list[set[int]]] = {}   # (period, team) -> per-second
     team_of: dict[int, str] = {}
     periods: set[int] = set()
@@ -121,11 +120,27 @@ def game_units(shifts: list[dict], positions: dict[int, str]) -> dict[int, dict]
         return pos == "G" if pos else p in long_shift
 
     teams = sorted(set(team_of.values()))
+    goalies = {p for p in team_of if is_goalie(p)}
+    return on, team_of, periods, goalies, teams
+
+
+def game_units(shifts: list[dict], positions: dict[int, str]) -> dict[int, dict]:
+    """Line, PP unit and linemates per skater for one game.
+
+    ``shifts``: rows of the shift-chart report (typeCode 517 = a shift;
+    others are goal events and are ignored). ``positions``: player id ->
+    C / L / R / D / G; a player missing from it who is on the ice for a
+    whole period is taken to be a goalie.
+    """
+    on, team_of, periods, goalies, teams = on_ice(shifts, positions)
+
+    def is_goalie(p: int) -> bool:
+        return p in goalies
+
     es: Counter = Counter()
     pp: Counter = Counter()
     es_pair: Counter = Counter()
     pp_pair: Counter = Counter()
-    goalies = {p for p in team_of if is_goalie(p)}
     empty = [set() for _ in range(PERIOD_SEC)]
     for per in periods if len(teams) == 2 else ():
         cols = {tm: on.get((per, tm), empty) for tm in teams}
@@ -220,7 +235,7 @@ def ingest_deployment(conn: sqlite3.Connection, fetcher, season: int,
     backfill = [(gid, d) for gid, d, _, _ in rows if gid not in want and gid not in paired]
     backfill = backfill[:PAIRS_BACKFILL]
     positions = dict(conn.execute("SELECT player_id, position FROM players"))
-    fetched = pairs_games = 0
+    fetched = pairs_games = onice_games = 0
     todo = [(gid, d, True) for gid, d in sorted(want.items(), key=lambda x: x[1])
             if gid not in have or gid not in paired]
     todo += [(gid, d, False) for gid, d in backfill]
@@ -241,10 +256,15 @@ def ingest_deployment(conn: sqlite3.Connection, fetcher, season: int,
                           for q, sec in ({p: u["es_sec"]} | u["pairs"]).items() if sec])
         conn.execute("INSERT OR REPLACE INTO game_pairs_done VALUES (?)", (gid,))
         pairs_games += 1
+        # on-ice shots / xG from the same shift chart when the game's
+        # play-by-play is already stored (onice.py backfills the rest)
+        from . import onice
+        onice_games += onice.store_game(conn, gid, shifts, positions)
     if want:
         conn.execute(f"DELETE FROM game_deployment WHERE game_id NOT IN"
                      f" ({','.join('?' * len(want))})", list(want))
-    return {"deployment_games": fetched, "pair_games": pairs_games}
+    return {"deployment_games": fetched, "pair_games": pairs_games,
+            "onice_inline_games": onice_games}
 
 
 def ingest_toi_windows(conn: sqlite3.Connection, fetcher, season: int,

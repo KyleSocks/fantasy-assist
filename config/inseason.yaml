@@ -154,7 +154,9 @@ skater_play_share: false
 # larger). Remove onice_sh_pct_k_shots to turn the adjustment off (the
 # stats still show in player cards).
 advanced:
-  onice_shots_per_60: 28      # league-typical 5v5 shots for per 60
+  onice_shots_per_60: 28      # league-typical 5v5 shots for per 60 (fallback)
+  onice_min_tracked_sec: 1200 # 5v5 seconds of tallied shifts before his real
+                              # on-ice shot rate replaces the fallback (onice.py)
   onice_sh_pct_k_shots: {F: 1000, D: 2000}
   career_sh_pct_k_shots: 100  # position-average shots mixed into a career SH%
   # expected goals (xg.py): his xG per shot on goal this season is mixed into

@@ -1,0 +1,179 @@
+"""On-ice 5-on-5 results: shots, goals and expected goals for and against
+while a skater is on the ice, and the same for every pair of teammates.
+
+Inputs per game: the shift chart (who is on the ice each second, from
+lines.on_ice) and the play-by-play shots stored by xg.py. A shot at game
+second t is credited to the players on for the second just before it
+(shift start < t <= shift end), the usual convention: a skater whose shift
+ends on the goal whistle was on for the goal, one who jumps on after it
+wasn't. 5-on-5 = five skaters a side (goalies excluded) at that second and
+no empty net. Overtime is left out (3-on-3).
+
+Stored per game in ``game_onice``, one row per (player, mate) with mate =
+player for his own totals:
+
+  sec                      5v5 seconds together
+  sf, ff, gf, xgf          shots on goal, unblocked attempts, goals and xG
+                           by his team with both on
+  sa, fa, ga, xga          the same against
+
+xG per shot uses the xg_model coefficients at the time the game is
+tallied (blocked attempts carry no xG and aren't counted). Pair rows give
+with/without splits: "p without q" = p's own row minus the (p, q) row.
+
+Uses:
+  advanced.onice_assists   his real on-ice shots for (rate x his 5v5
+                           minutes) in place of a league-typical rate
+  extra["onice_xg"]        xGF/60, xGA/60, xGF% and GF/GA for the player page
+"""
+from __future__ import annotations
+
+import sqlite3
+from collections import defaultdict
+
+from . import xg as xg_mod
+from .lines import PERIOD_SEC, SHIFT_URL, on_ice
+
+BACKFILL = 120             # older games' shift charts refetched per refresh
+COLS = ("sec", "sf", "ff", "gf", "xgf", "sa", "fa", "ga", "xga")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS game_onice (
+    game_id INTEGER NOT NULL, player_id INTEGER NOT NULL, mate_id INTEGER NOT NULL,
+    sec INTEGER NOT NULL,
+    sf INTEGER, ff INTEGER, gf INTEGER, xgf REAL,
+    sa INTEGER, fa INTEGER, ga INTEGER, xga REAL,
+    PRIMARY KEY (game_id, player_id, mate_id));
+CREATE TABLE IF NOT EXISTS game_onice_done (game_id INTEGER PRIMARY KEY);
+"""
+
+
+def ensure_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript(SCHEMA)
+
+
+def tally(shifts: list[dict], positions: dict[int, str], shots: list[tuple],
+          coefs: dict) -> dict[tuple[int, int], list[float]]:
+    """{(player, mate): [sec, sf, ff, gf, xgf, sa, fa, ga, xga]} for one game.
+
+    ``shots``: (period, game second, shooter, kind, is_goal, dist, angle,
+    rebound, rush, strength, shot_type, empty_net) as stored by xg.py; the
+    shooting team is the shooter's team in the shift chart."""
+    on, team_of, periods, goalies, teams = on_ice(shifts, positions)
+    out: dict[tuple[int, int], list[float]] = defaultdict(lambda: [0.0] * len(COLS))
+    if len(teams) != 2:
+        return {}
+    empty = [set() for _ in range(PERIOD_SEC)]
+
+    def skaters(per, team, t):
+        return [p for p in on.get((per, team), empty)[t] if p not in goalies]
+
+    # 5v5 seconds per pair
+    for per in periods:
+        for t in range(PERIOD_SEC):
+            sk = {tm: skaters(per, tm, t) for tm in teams}
+            if any(len(v) != 5 for v in sk.values()):
+                continue
+            for players in sk.values():
+                for p in players:
+                    for q in players:
+                        out[(p, q)][0] += 1
+
+    for (per, t_abs, shooter, kind, goal, dist, ang, reb, rush, strength, stype,
+         empty_net) in shots:
+        if per not in periods or kind == "blocked-shot" or empty_net:
+            continue
+        team = team_of.get(shooter)
+        if team is None:
+            continue
+        idx = max(int(t_abs) - (per - 1) * PERIOD_SEC - 1, 0)
+        if idx >= PERIOD_SEC:
+            continue
+        other = teams[1] if team == teams[0] else teams[0]
+        us, them = skaters(per, team, idx), skaters(per, other, idx)
+        if len(us) != 5 or len(them) != 5:
+            continue
+        on_goal = kind in ("shot-on-goal", "goal")
+        x = xg_mod.prob(coefs, dist, ang, reb, rush, strength, stype) if dist is not None else 0.0
+        for side, base in ((us, 1), (them, 5)):
+            for p in side:
+                for q in side:
+                    r = out[(p, q)]
+                    r[base] += on_goal
+                    r[base + 1] += 1
+                    r[base + 2] += goal
+                    r[base + 3] += x
+    return {k: v for k, v in out.items() if v[0] or any(v[1:])}
+
+
+def _shots(conn: sqlite3.Connection, gid: int) -> list[tuple]:
+    return list(conn.execute(
+        "SELECT period, sec, shooter, kind, is_goal, dist, angle, rebound, rush, strength,"
+        " shot_type, empty_net FROM shots WHERE game_id=?", (gid,)))
+
+
+def store_game(conn: sqlite3.Connection, gid: int, shifts: list[dict],
+               positions: dict[int, str]) -> int:
+    """Tally and store one game if its play-by-play is in; 1 if stored."""
+    ensure_schema(conn)
+    try:
+        if not conn.execute("SELECT 1 FROM shots_done WHERE game_id=?", (gid,)).fetchone():
+            return 0
+    except sqlite3.OperationalError:          # xg.py hasn't run yet
+        return 0
+    rows = tally(shifts, positions, _shots(conn, gid), xg_mod.coefs(conn))
+    if not rows:
+        return 0
+    conn.execute("DELETE FROM game_onice WHERE game_id=?", (gid,))
+    conn.executemany(f"INSERT INTO game_onice VALUES ({','.join('?' * 12)})",
+                     [(gid, p, q, *v) for (p, q), v in rows.items()])
+    conn.execute("INSERT OR REPLACE INTO game_onice_done VALUES (?)", (gid,))
+    return 1
+
+
+def ingest_onice(conn: sqlite3.Connection, fetcher, season: int, as_of: str) -> dict:
+    """Games with play-by-play stored but no on-ice tally yet (mostly the
+    season before this existed), newest first, ``BACKFILL`` per refresh."""
+    ensure_schema(conn)
+    try:
+        todo = [g for (g,) in conn.execute(
+            "SELECT s.game_id FROM schedule s JOIN shots_done d ON d.game_id = s.game_id"
+            " WHERE s.season_id=? AND s.game_type=2 AND s.game_date < ?"
+            " AND s.game_id NOT IN (SELECT game_id FROM game_onice_done)"
+            " ORDER BY s.game_date DESC, s.game_id DESC LIMIT ?", (season, as_of, BACKFILL))]
+    except sqlite3.OperationalError:
+        return {"onice_games": 0}
+    positions = dict(conn.execute("SELECT player_id, position FROM players"))
+    n = 0
+    for gid in todo:
+        data = fetcher.get_json(SHIFT_URL.format(gid=gid))
+        shifts = data.get("data", []) if isinstance(data, dict) else []
+        n += store_game(conn, gid, shifts, positions)
+    return {"onice_games": n}
+
+
+def load_onice(conn: sqlite3.Connection, season: int) -> dict[int, dict]:
+    """{pid: {sec, sf, ff, gf, xgf, sa, fa, ga, xga}}: his own 5v5 on-ice
+    totals over this season's tallied games."""
+    try:
+        rows = conn.execute(
+            f"SELECT o.player_id, {', '.join('SUM(o.' + c + ')' for c in COLS)}"
+            " FROM game_onice o JOIN schedule s ON s.game_id = o.game_id"
+            " WHERE s.season_id=? AND o.player_id = o.mate_id GROUP BY o.player_id", (season,))
+        return {r[0]: dict(zip(COLS, r[1:])) for r in rows}
+    except sqlite3.OperationalError:
+        return {}
+
+
+def summary(o: dict) -> dict:
+    """Per-60 rates and shares for the player page."""
+    hrs = o["sec"] / 3600 if o["sec"] else 0
+    xt = (o["xgf"] or 0) + (o["xga"] or 0)
+    gt = (o["gf"] or 0) + (o["ga"] or 0)
+    return {"minutes": o["sec"] / 60,
+            "sf60": o["sf"] / hrs if hrs else None,
+            "xgf60": o["xgf"] / hrs if hrs else None,
+            "xga60": o["xga"] / hrs if hrs else None,
+            "xgf_pct": o["xgf"] / xt if xt else None,
+            "gf": o["gf"], "ga": o["ga"],
+            "gf_pct": o["gf"] / gt if gt else None}

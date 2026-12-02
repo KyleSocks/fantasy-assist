@@ -28,8 +28,10 @@ he actually plays with usually shoot:
   baseline       that mix of career SH%s, scaled so the league as a whole
                  averages the league's 5v5 on-ice SH% (career SH% is all
                  situations, power plays included, and runs higher)
-  on-ice shots   S = 5v5 minutes x ``onice_shots_per_60`` / 60 (the stats
-                 API doesn't give on-ice shots, so a league-typical rate)
+  on-ice shots   S = 5v5 minutes x his on-ice shots-for per 60, counted
+                 from shift charts + play-by-play (onice.py); until he has
+                 ``onice_min_tracked_sec`` of tallied 5v5 time, the
+                 league-typical ``onice_shots_per_60``
   regressed SH%  r = (baseline x k + actual x S) / (k + S), k by position
                  (``onice_sh_pct_k_shots``; defencemen higher, their on-ice
                  SH% is even less theirs)
@@ -245,14 +247,24 @@ def linemate_baselines(prs: dict[int, dict[int, int]], car: dict, positions: dic
 
 
 def onice_assists(line: Line, a: dict, league: float, cfg: dict, k_assists: float,
-                  baseline: float | None = None) -> dict | None:
+                  baseline: float | None = None, tracked: dict | None = None) -> dict | None:
     """The assist adjustment for one skater (module docstring), or None.
-    ``baseline``: what his linemates usually shoot (None: league average)."""
+    ``baseline``: what his linemates usually shoot (None: league average).
+    ``tracked``: his own on-ice 5v5 totals (onice.load_onice); with at least
+    ``onice_min_tracked_sec`` of them, his real on-ice shots-for rate sets S
+    instead of the league-typical ``onice_shots_per_60``."""
     actual, a5, gp = a.get("onice_sh_pct"), a.get("assists_5v5"), a.get("gp") or 0
     if not actual or not a5 or not gp or not a.get("toi_5v5_pg"):
         return None
     minutes = a["toi_5v5_pg"] * gp / 60
-    shots = minutes * cfg.get("onice_shots_per_60", 28.0) / 60
+    min_sec = cfg.get("onice_min_tracked_sec", 1200)
+    if tracked and tracked.get("sec", 0) >= min_sec and tracked.get("sf") is not None:
+        rate = tracked["sf"] / tracked["sec"] * 3600
+        shots_basis = "tracked"
+    else:
+        rate = cfg.get("onice_shots_per_60", 28.0)
+        shots_basis = "league"
+    shots = minutes * rate / 60
     ks = cfg.get("onice_sh_pct_k_shots") or {}
     k = ks.get("D" if line.position == "D" else "F", 1000)
     target = league if baseline is None else baseline
@@ -261,18 +273,27 @@ def onice_assists(line: Line, a: dict, league: float, cfg: dict, k_assists: floa
     delta = (expected - a5) / (k_assists + gp)
     return {"pct": actual, "league": league, "baseline": target,
             "basis": "league" if baseline is None else "linemates",
-            "regressed": reg, "shots": shots,
+            "regressed": reg, "shots": shots, "shots_basis": shots_basis,
+            "shots_per60": rate,
             "assists_5v5": a5, "expected_5v5": expected, "delta_pg": delta}
 
 
 def apply(lines: dict[int, Line], adv: dict[int, dict], cfg: dict, k_games: dict,
-          bases: dict[int, dict] | None = None) -> None:
+          bases: dict[int, dict] | None = None,
+          tracked: dict[int, dict] | None = None) -> None:
     """Attach ``extra["adv"]`` to every player with advanced stats and, when
     ``onice_sh_pct_k_shots`` is set, move skaters' blended assists for
     on-ice shooting luck (``extra["onice"]``). ``bases``: linemate_baselines
-    (missing players use the league average)."""
+    (missing players use the league average). ``tracked``: onice.load_onice
+    (real on-ice shots; also attached as ``extra["onice_xg"]``)."""
+    from .onice import summary
     lg = league_onice(adv)
     bases = bases or {}
+    tracked = tracked or {}
+    for pid, t in tracked.items():
+        ln = lines.get(pid)
+        if ln is not None and not ln.is_goalie and t.get("sec"):
+            ln.extra["onice_xg"] = summary(t)
     for pid, a in adv.items():
         ln = lines.get(pid)
         if ln is None:
@@ -282,7 +303,7 @@ def apply(lines: dict[int, Line], adv: dict[int, dict], cfg: dict, k_games: dict
             continue
         b = bases.get(pid)
         o = onice_assists(ln, a, lg, cfg, k_games.get("assists", 40),
-                          b["baseline"] if b else None)
+                          b["baseline"] if b else None, tracked.get(pid))
         if o is None:
             continue
         if b:
