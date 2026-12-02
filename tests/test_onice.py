@@ -281,10 +281,26 @@ def test_rank_forwards_columns(capsys):
     ln.extra["xg"] = {"ixg": 7.0, "goals": 12, "sog": 60, "attempts": 90, "quality": 0.11}
     ctx = SimpleNamespace(lines={5: ln, 11: _d()},
                           scorer=SimpleNamespace(per_game={5: 5.0, 11: 4.0}))
-    assert rank_d.forwards(ctx, {}, 10) == 0
+    assert rank_d.forwards(ctx, lambda ln: "", 10) == 0
     out = capsys.readouterr().out
     row = next(r for r in out.splitlines() if "Sniper" in r)
     # 0.60 now, 0.45 projected; 20.0% shooting vs 11.0% from shot quality;
     # 7 ixG / 20 games = .35
     assert "0.60 0.45" in row and "20.0% 11.0%" in row and "0.35 3.20" in row
     assert "Dee" not in out
+
+
+def test_out_longer_than_stored_games():
+    """The star has no stored game at all while his team has some (out for
+    longer than the stored window, like MacKinnon): he's out. Same with no
+    stored games for anyone (nothing to go on): not out."""
+    roles = {1: {"team": "COL", "date": "2026-11-24"}, 11: {"team": "COL", "date": "2026-11-24"}}
+    lines = _lines()
+    onice.apply_star_out(lines, _pairs(), roles, {}, CFG_S)
+    st = {s["name"]: s["out"] for s in lines[11].extra["stars"]}
+    assert st == {"Star": True, "Wing": False}
+    assert lines[11].extra["star_cut"]["out"] == ["Star"]
+    lines = _lines()
+    onice.apply_star_out(lines, _pairs(), {}, {}, CFG_S)
+    assert "star_cut" not in lines[11].extra
+    assert onice.is_out(3, "COL", {}, {"COL": "2026-11-24"}, "SJS") is True

@@ -246,11 +246,18 @@ def key_forwards(pid: int, mates: dict[int, dict], positions: dict[int, str],
     return sorted(fwd, key=lambda t: (-quality.get(t[0], 0.0), -t[1], t[0]))
 
 
-def is_out(q: int, team: str | None, roles: dict[int, dict], latest: dict[str, str]) -> bool:
-    """He's missed his team's latest game, or no longer plays for it."""
-    r = roles.get(q)
-    if not r or not team:
+def is_out(q: int, team: str | None, roles: dict[int, dict], latest: dict[str, str],
+           q_team: str | None = None) -> bool:
+    """He's missed his team's latest game, or no longer plays for it. With
+    no stored game at all (out longer than the stored games reach), he's
+    out if his team has stored games, or if he's moved teams."""
+    if not team:
         return False
+    r = roles.get(q)
+    if not r:
+        if q_team and q_team != team:
+            return True
+        return bool(latest.get(team))
     if r.get("team") and r["team"] != team:
         return True
     return bool(r.get("date")) and r["date"] < latest.get(team, "")
@@ -312,7 +319,9 @@ def apply_star_out(lines: dict, pairs: dict[int, dict[int, dict]], roles: dict[i
             ww = with_without(pairs[pid][pid], pairs[pid][q])
             rf = regressed_factor(ww, k_sec)
             stars.append({"id": q, "name": lines[q].name if q in lines else str(q),
-                          "share": share, **ww, "out": is_out(q, ln.team, roles, latest),
+                          "share": share, **ww,
+                          "out": is_out(q, ln.team, roles, latest,
+                                        lines[q].team if q in lines else None),
                           "raw_factor": rf[0] if rf else None,
                           "factor": rf[1] if rf else None})
         if not stars:
