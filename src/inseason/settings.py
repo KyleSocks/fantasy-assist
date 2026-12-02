@@ -127,6 +127,8 @@ GROUPS = [
           "float", 0, 1, 0.05),
         F("contender_playoff_weight", "Spot safe: playoff game", "counts this much (Playing for = playoffs)",
           "float", 1, 10, 0.25),
+        F("trade_their_lineup_slack", "Their-lineup slack for ★ deals",
+          "how much worse their own lineup can get and a deal still counts as worth proposing", "float", 0, 200, 1),
         F("playoff_game_weight", "Fantasy playoff game weight", "a playoff-week game counts this many times",
           "float", 1, 5, 0.25),
         F("stream_goalie_min_start_share", "Stream goalies starting at least", "share of team games",

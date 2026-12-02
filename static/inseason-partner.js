@@ -50,7 +50,7 @@
     const fa = (ids) => ((ids || []).length ? `<span class="deal-cut muted">you add FA ${ids.map((i) => esc(P[i].name)).join(", ")}</span>` : "");
     const cut = (ids, who) => (ids.length ? `<span class="deal-cut muted">${who} cut ${ids.map((i) => esc(P[i].name)).join(", ")}</span>` : "");
     const cols = [
-      { key: "star", label: "★", title: "you win and they should see it as even or better", sort: (x) => (x.sweet_spot ? 1 : 0),
+      { key: "star", label: "★", title: "you win, it looks even or better to them, and their own lineup doesn't get worse", sort: (x) => (x.sweet_spot ? 1 : 0),
         fmt: (x) => (x.sweet_spot ? '<span title="worth proposing">★</span>' : '<span class="muted">–</span>') },
       { key: "give", label: "You give", left: true, stick: true, sort: (x) => P[x.give[0]].name,
         fmt: (x) => pl(x.give) + cut(x.their_cut, "they") },
@@ -60,6 +60,11 @@
         fmt: (x) => winner(x.my_gain, them, 0, x.close) },
       { key: "tilt", label: "They'll see", left: true, title: "how it looks to a typical manager (Yahoo % rostered / Fan Pts / rank)",
         sort: (x) => -x.their_view, fmt: (x) => lookCell(x, them) },
+      { key: "their_gain", label: "Their team", left: true,
+        title: `their lineup, ${unit()}, through ${ptData.ros_end}: what a manager who checks his own roster sees`,
+        sort: (x) => x.their_gain ?? 0,
+        fmt: (x) => (x.their_gain == null ? "–"
+          : `<span class="${cls(x.their_gain)}">${x.their_gain >= 0 ? "better" : "worse"} by ${num(Math.abs(x.their_gain), 0)}</span>`) },
       { key: "fit", label: `Next ${nd} days`, left: true, wide: true, title: "change in each lineup's total", sort: (x) => x.my_fit - x.their_fit,
         fmt: (x) => `${winner(x.my_fit - x.their_fit, them, 1)}<span class="deal-cut muted">you ${signed(x.my_fit)} · them ${signed(x.their_fit)}</span>` },
     ];
@@ -73,6 +78,8 @@
         <div class="muted">your best nightly lineup through ${esc(ptData.ros_end)}, playoff games x${num(ptData.playoff_game_weight, 1)}</div>
         <div>Give ${pl(o.give).replace(/<br>/g, " + ")} · get ${pl(o.get).replace(/<br>/g, " + ")}</div>
         <div>They'll probably see it as: <b>${sentence(-o.their_view, them)}</b></div>
+        ${o.their_gain == null ? "" : `<div>Their own lineup through ${esc(ptData.ros_end)}:
+          <b class="${cls(o.their_gain)}">${o.their_gain >= 0 ? "better" : "worse"} by ${num(Math.abs(o.their_gain), 0)} ${unit()}</b></div>`}
         <div>Next ${nd} days: <b>${sentence(o.my_fit - o.their_fit, them)}</b>
           <span class="muted">(you ${signed(o.my_fit)}, them ${signed(o.their_fit)})</span></div>
         <div class="muted">
