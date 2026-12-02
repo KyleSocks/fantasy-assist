@@ -271,3 +271,20 @@ def test_rank_d_stars_lists_key_forwards(capsys):
     wing_row = next(r for r in out.splitlines() if "Wing" in r)
     assert "Dee" in star_row and "Dee" not in wing_row and " 33%" in star_row
     assert "3.60  1.80" in wing_row and "Other" not in out
+
+
+def test_rank_forwards_columns(capsys):
+    from types import SimpleNamespace
+    from src.inseason import rank_d
+    ln = Line(5, "Sniper", "C", "EDM", 20, {}, {"goals": 0.6, "shots": 3.0},
+              {"goals": 0.45, "shots": 3.2})
+    ln.extra["xg"] = {"ixg": 7.0, "goals": 12, "sog": 60, "attempts": 90, "quality": 0.11}
+    ctx = SimpleNamespace(lines={5: ln, 11: _d()},
+                          scorer=SimpleNamespace(per_game={5: 5.0, 11: 4.0}))
+    assert rank_d.forwards(ctx, {}, 10) == 0
+    out = capsys.readouterr().out
+    row = next(r for r in out.splitlines() if "Sniper" in r)
+    # 0.60 now, 0.45 projected; 20.0% shooting vs 11.0% from shot quality;
+    # 7 ixG / 20 games = .35
+    assert "0.60 0.45" in row and "20.0% 11.0%" in row and "0.35 3.20" in row
+    assert "Dee" not in out
