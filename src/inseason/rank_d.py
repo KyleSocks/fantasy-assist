@@ -1,5 +1,5 @@
-"""Top defencemen by projected fantasy value per game, in a league's
-scoring, with the on-ice 5v5 numbers behind them.
+"""Top defencemen (or, with --pos F, forwards) by projected fantasy value
+per game, in a league's scoring, with the numbers behind them.
 
     python -m src.inseason.rank_d [--league kyle_12_points] [--top 25] [--pos D|F] [--stars [--all]]
 
@@ -34,6 +34,8 @@ def main(argv: list[str] | None = None) -> int:
     if a.stars:
         return stars(ctx, a.top, a.all)
     roles = load_roles(sqlite3.connect(DB_PATH))
+    if a.pos == "F":
+        return forwards(ctx, roles, a.top)
     want = (lambda p: p == "D") if a.pos == "D" else (lambda p: p not in ("D", "G"))
     lines = [ln for ln in ctx.lines.values() if not ln.is_goalie and want(ln.position)]
     lines.sort(key=lambda ln: -ctx.scorer.per_game.get(ln.player_id, 0.0))
@@ -51,6 +53,37 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{i:>3}  {ln.name[:23]:<24}{(ln.team or "-"):<5}{ctx.scorer.per_game.get(ln.player_id, 0):6.2f}"
               f"  {pct(x.get('xgf_pct')):>6} {num(x.get('xgf60')):>5} {num(x.get('xga60')):>5}"
               f"  {adj:>6}  {x.get('minutes', 0):5.0f}  {label(roles.get(ln.player_id)) or ''}{note}")
+    return 0
+
+
+def forwards(ctx, roles: dict, top: int) -> int:
+    """Top forwards by value a game, with the shooting behind the goals:
+    goals a game so far and projected from here; his shooting % so far and
+    the shooting % his shot quality is worth (xG per shot on goal, xg.py);
+    individual xG a game; shots a game projected; the on-ice assist
+    adjustment; his team's 5v5 xG share with him on; line / PP unit."""
+    fw = [ln for ln in ctx.lines.values() if ln.position not in ("D", "G")]
+    fw.sort(key=lambda ln: -ctx.scorer.per_game.get(ln.player_id, 0.0))
+    pct = lambda x: "  -  " if x is None else f"{x * 100:4.1f}%"   # noqa: E731
+    print(f"{'#':>3}  {'player':<24}{'team':<5}{'val/g':>6}  {'G/g':>4} {'proj':>4}"
+          f"  {'SH%':>5} {'xSH%':>5}  {'ixG/g':>5} {'S/g':>4}  {'A adj':>6}  {'xGF%':>5}  role")
+    for i, ln in enumerate(fw[:top], 1):
+        x = ln.extra.get("xg") or {}
+        gp = ln.gp or 0
+        g_now = ln.observed.get("goals")
+        sh = (x["goals"] / x["sog"]) if x.get("sog") else None
+        xsh = x.get("quality") if x.get("quality") is not None else (
+            x["ixg"] / x["sog"] if x.get("sog") else None)
+        ixg = x["ixg"] / gp if x.get("ixg") is not None and gp else None
+        o = ln.extra.get("onice") or {}
+        adj = f"{o['delta_pg']:+.3f}" if o else "   -  "
+        oxg = (ln.extra.get("onice_xg") or {}).get("xgf_pct")
+        f2 = lambda v: "  - " if v is None else f"{v:4.2f}"            # noqa: E731
+        print(f"{i:>3}  {ln.name[:23]:<24}{(ln.team or '-'):<5}"
+              f"{ctx.scorer.per_game.get(ln.player_id, 0):6.2f}"
+              f"  {f2(g_now)} {f2(ln.blended.get('goals'))}"
+              f"  {pct(sh):>5} {pct(xsh):>5}  {f2(ixg):>5} {f2(ln.blended.get('shots')):>4}"
+              f"  {adj:>6}  {pct(oxg):>5}  {label(roles.get(ln.player_id)) or ''}")
     return 0
 
 
