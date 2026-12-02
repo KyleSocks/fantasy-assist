@@ -158,6 +158,7 @@ def test_partner_trades_packages_cuts_and_offer(db):  # noqa: F811
     mine = team_players(ctx, LEAGUE["teams"]["1"]["players"])[0]
     theirs = team_players(ctx, LEAGUE["teams"]["2"]["players"])[0]
     lineup = RosLineup(ctx, mine, "2026-11-01")
+    their_lineup = RosLineup(ctx, theirs, "2026-11-01")
     M = {p["id"]: p["market_value"] for p in r["mine"] + r["theirs"]}
     keeps = {p["id"]: p["lineup_value"] for p in r["mine"]}
     assert all(v >= 0 for v in M.values())       # market floors at 0
@@ -177,7 +178,11 @@ def test_partner_trades_packages_cuts_and_offer(db):  # noqa: F811
         assert d["their_view"] == pytest.approx(
             sum(M[p] for p in d["give"]) - sum(M[p] for p in d["get"])
             - sum(M[p] for p in d["their_cut"]))
-        assert d["sweet_spot"] == (d["tilt"] >= -0.15)
+        # their gain: the same simulation on their roster
+        assert d["their_gain"] == pytest.approx(their_lineup.gain(
+            {*d["get"], *d["their_cut"]}, {p: mine[p] for p in d["give"]}))
+        # a sweet spot also needs their own lineup not to get worse
+        assert d["sweet_spot"] == (d["tilt"] >= -0.15 and d["their_gain"] >= 0)
         assert "my_fit" in d and "their_fit" in d
     # sweet spots first
     flags = [d["sweet_spot"] for d in r["deals"]]
@@ -186,6 +191,10 @@ def test_partner_trades_packages_cuts_and_offer(db):  # noqa: F811
     o = r["offer"]
     assert o["give"] == [3, 4] and o["get"] == [7]
     assert len(o["their_cut"]) == 1 and o["my_cut"] == []
+    # a deal that looks even by name value but makes their team worse
+    # isn't a sweet spot
+    assert any(not d["sweet_spot"] and d["tilt"] >= -0.15 and d["their_gain"] < 0
+               for d in r["deals"]) or all(d["their_gain"] >= 0 for d in r["deals"])
     # 1-for-1 only
     one = partner_trades(ctx, LEAGUE, 1, 2, "2026-11-01", 4, max_size=1)
     assert all(len(d["give"]) == len(d["get"]) == 1 for d in one["deals"])

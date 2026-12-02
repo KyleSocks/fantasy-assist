@@ -147,6 +147,10 @@ playoff_game_weight: 2.0
 #   playoffs       your playoff spot is safe: regular-season games count
 #                  contender_regular_weight, playoff games
 #                  contender_playoff_weight. Trades for an injured star who's
+# Trade with a team: a deal is only starred (worth proposing) if THEIR
+# rest-of-season lineup doesn't drop by more than this (league units); a
+# manager checks his own team, not just whether the names look even
+trade_their_lineup_slack: 0
 #                  back before the playoffs rank high even if you lose
 #                  points until then.
 trade_focus: auto

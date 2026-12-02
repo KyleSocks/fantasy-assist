@@ -46,8 +46,12 @@ def partner_trades(ctx: Context, league: dict, my_team_id: int, partner_id: int,
     per-player value above replacement, floored at 0 (nobody counts dumping
     a bad player as a loss); they cut their lowest market values.
     ``tilt`` = their_view / market value of what they send; deals beyond
-    -0.6 are dropped (they'd never accept). ``sweet_spot``: you gain and it
-    looks even or better to them. ``my_fit`` / ``their_fit`` = change in
+    -0.6 are dropped (they'd never accept). ``their_gain``: change in THEIR
+    rest-of-season lineup, simulated like yours. ``sweet_spot``: you gain,
+    it looks even or better to them by market value, and their lineup
+    doesn't drop by more than ``trade_their_lineup_slack`` (default 0) --
+    a deal that makes their team worse isn't one they'll take, however
+    even the names look. ``my_fit`` / ``their_fit`` = change in
     each lineup over the next ``days``. ``offer``: one specific deal (your
     ids, their ids) scored the same way. ``require``: (your ids, their ids)
     every listed deal must include -- the other spots up to ``max_size`` a
@@ -81,6 +85,10 @@ def partner_trades(ctx: Context, league: dict, my_team_id: int, partner_id: int,
     M = {p: market_value(p) for p in (*mine, *theirs)}
 
     ros = RosLineup(ctx, mine, start, out_until)
+    # their lineup, the same way: a manager (above all a contender) asks
+    # whether his own team gets better, not whether the names look even
+    ros_t = RosLineup(ctx, theirs, start, out_until)
+    their_slack = ctx.icfg.get("trade_their_lineup_slack", 0.0)
     keeps = {p: ros.loss_without(p) for p in mine}                # >= 0
     adds = {p: ros.gain_with(p, e) for p, e in theirs.items()}   # >= 0
     # free-agent shortlist for open spots: the best 2 at each position
@@ -151,7 +159,12 @@ def partner_trades(ctx: Context, league: dict, my_team_id: int, partner_id: int,
         d["my_gain"] = gain
         d["close"] = close_call(gain, sum(keeps[p] for p in d["give"])
                                 + sum(adds[p] for p in d["get"]))
-        d["sweet_spot"] = d["my_gain"] > 0 and d["tilt"] >= -0.15
+        d["their_gain"] = ros_t.gain({*d["get"], *d["their_cut"]},
+                                     {p: mine[p] for p in d["give"]})
+        # a sweet spot: you gain, it looks even or better to them by name
+        # value, AND their own lineup through the playoffs doesn't get worse
+        d["sweet_spot"] = (d["my_gain"] > 0 and d["tilt"] >= -0.15
+                           and d["their_gain"] >= -their_slack)
         return d
 
     def combos(roster: dict, need: set[int], n: int):
