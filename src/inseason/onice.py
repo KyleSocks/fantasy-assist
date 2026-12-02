@@ -195,8 +195,12 @@ def summary(o: dict) -> dict:
 #                  wingers logged a few more shifts with the D
 #   f              his team's xGF/60 with him on WITHOUT that forward, over
 #                  his overall on-ice xGF/60
-#   regressed      1 + (f - 1) x T / (T + ``star_k_sec``), T = seconds
-#                  without him (a few shifts apart say little)
+#   regressed      1 + (f - 1) x T / (T + ``star_k_sec``), T = with x apart
+#                  / (with + apart) seconds: both sides of the split need
+#                  real time, so a big gap over a few shifts together (or
+#                  apart) counts for little
+#   which ones     only his top ``star_cut_top`` key forwards (by points)
+#                  move his projection; a depth winger out doesn't
 #   several out    forwards who play together (each with >= half of the
 #                  other's time) count once, at the bigger drop; separate
 #                  lines multiply. Floor 0.5
@@ -268,7 +272,8 @@ def regressed_factor(ww: dict, k_sec: float) -> tuple[float, float] | None:
     if not ww["xgf60_all"] or ww["xgf60_without"] is None:
         return None
     f = ww["xgf60_without"] / ww["xgf60_all"]
-    t = ww["sec_without"]
+    tw, ta = ww["sec_with"], ww["sec_without"]
+    t = tw * ta / (tw + ta) if tw + ta > 0 else 0.0
     return f, min(1.5, max(0.5, 1 + (f - 1) * t / (t + k_sec)))
 
 
@@ -303,7 +308,8 @@ def apply_star_out(lines: dict, pairs: dict[int, dict[int, dict]], roles: dict[i
     split, best first) to defencemen, and while any are out move blended
     assists (``extra["star_cut"]``)."""
     min_share = cfg.get("star_min_share", 0.3)
-    k_sec = cfg.get("star_k_sec", 3600)
+    k_sec = cfg.get("star_k_sec", 1800)
+    top = cfg.get("star_cut_top", 2)
     positions = {p: ln.position for p, ln in lines.items()}
     quality = {p: (ln.blended.get("goals") or 0) + (ln.blended.get("assists") or 0)
                for p, ln in lines.items()}
@@ -327,7 +333,9 @@ def apply_star_out(lines: dict, pairs: dict[int, dict[int, dict]], roles: dict[i
         if not stars:
             continue
         ln.extra["stars"] = stars
-        out = [s for s in stars if s["out"] and s["factor"] is not None]
+        for j, s in enumerate(stars):
+            s["counts"] = j < top
+        out = [s for s in stars if s["out"] and s["counts"] and s["factor"] is not None]
         if not out:
             continue
         fr = combine(out, pairs)

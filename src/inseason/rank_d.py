@@ -113,7 +113,7 @@ def stars(ctx, top: int, show_all: bool = False) -> int:
             break
         cut = ln.extra.get("star_cut")
         for j, s in enumerate(fw):
-            now = "OUT" if s.get("out") else ""
+            now = ("OUT" if s.get("counts", True) else "out, not counted") if s.get("out") else ""
             if j == 0 and cut:
                 now += f"  cut {cut['delta_pg']:+.3f} A/g"
             head = (f"{shown:>3}  {ln.name[:21]:<22}{(ln.team or '-'):<5}" if j == 0
