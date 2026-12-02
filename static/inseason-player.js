@@ -336,6 +336,13 @@
         ${signed(g.skill * 100, 2)} points (preseason ${signed(g.prior_skill * 100, 2)}), for <b>${sv3(g.save_pct)}</b> on the official scale
         (a plain blend of his save % would say ${sv3(g.blend_save_pct)}).`);
     }
+    const wn = i.wins;
+    if (wn) {
+      rows.push(`Wins: ${wn.actual} in ${wn.starts} starts; his team's scoring (${Number(wn.team_gf).toFixed(2)}x league) and his goals
+        against (${Number(wn.ga_rel).toFixed(2)}x) are worth <b>${Number(wn.deserved).toFixed(1)}</b>, so that's what counts:
+        ${Number(wn.after).toFixed(2)} wins a start from here (actual wins would say ${Number(wn.before).toFixed(2)}).
+        Each game also moves with the opponent.`);
+    }
     if (i.b2b && i.b2b.length) {
       rows.push(`Back-to-backs in the next two weeks change his start chance: ${i.b2b.map((b) =>
         `${md(b.date)} ${Math.round(b.share * 100)}%`).join(", ")} (usually ${Math.round(p.start_share * 100)}%).`);

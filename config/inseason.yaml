@@ -49,6 +49,15 @@ goalie_save_pct_k_shots: 1000
 goalie_gsax: true
 goalie_team_xsv_k_shots: 750
 goalie_gsax_k_shots: 2000
+# Goalie wins (wins.py): this season counts the wins his team's goals for
+# and his goals against deserve (Pythagorean, exponent pyth_exp) instead of
+# actual wins; each game scales by his team vs that opponent.
+goalie_wins:
+  pyth: true
+  opponent: true
+  pyth_exp: 2.0
+  min_factor: 0.6
+  max_factor: 1.4
 # Share of team games a goalie starts.
 start_share_k_games: 10
 # Opponent strength (goals/shots against and for per game) regresses to the

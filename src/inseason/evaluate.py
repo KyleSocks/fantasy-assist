@@ -206,6 +206,10 @@ def build_context(db_path: str, league: LeagueConfig,
         skaters, goalies = load_current(conn, season)
         factors = opponent_factors(skaters, goalies, team_games_played(skaters),
                                    icfg["opponent_k_games"])
+        # goalie wins from his team's goals and his GA, not results; and
+        # per game against the opponent (wins.py)
+        from .wins import apply as apply_wins
+        apply_wins(lines, goalies, factors, icfg)
         from .deploy import apply as apply_deployment
         from .lines import load_roles
         from .luck import load_luck
@@ -237,7 +241,8 @@ def expected_line(line: Line, opp: dict[str, float] | None,
     ``opp`` is the opponent's factor dict (None = league-average opponent).
     Skaters: goals/assists/PPP scale with opponent goals-against, shots with
     shots-against. Goalies: GA scales with opponent goals-for, saves with
-    opponent shots-for; wins, shutouts and SV% are not opponent-adjusted.
+    opponent shots-for; wins by his team vs this opponent (wins.py);
+    shutouts and SV% are not opponent-adjusted.
     """
     f = opp or {"ga": 1.0, "sa": 1.0, "gf": 1.0, "sf": 1.0}
     b = line.blended
@@ -246,7 +251,9 @@ def expected_line(line: Line, opp: dict[str, float] | None,
         # you'd only stream a confirmed starter); otherwise weight by the
         # share of team games he starts.
         s = 1.0 if assume_start else line.start_share
-        return {"wins": s * b["wins"], "saves": s * b["saves"] * f["sf"],
+        from .wins import opponent_factor
+        w = min(1.0, b["wins"] * opponent_factor(line.extra.get("wins_opp"), opp))
+        return {"wins": s * w, "saves": s * b["saves"] * f["sf"],
                 "goals_against": s * b["goals_against"] * f["gf"],
                 "shutouts": s * b["shutouts"], "games_started": s,
                 "save_pct": b["save_pct"]}
