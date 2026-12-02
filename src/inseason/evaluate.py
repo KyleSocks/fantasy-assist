@@ -196,6 +196,9 @@ def build_context(db_path: str, league: LeagueConfig,
         # starts from (xg.py)
         from .xg import apply as apply_xg, player_xg
         apply_xg(lines, player_xg(conn, season), acfg, icfg.get("skater_sh_pct_k_shots"))
+        # goalies: save % = the shots his team allows + his own skill (gsax.py)
+        from .gsax import apply as apply_gsax, load as load_gsax
+        apply_gsax(lines, *load_gsax(conn, season), icfg)
         from .windows import load_windows
         for pid, w in load_windows(conn).items():
             if pid in lines:

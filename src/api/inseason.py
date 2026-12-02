@@ -278,7 +278,7 @@ def _projection_inputs(ctx, pid: int, start: str) -> dict:
     ln = ctx.lines[pid]
     out: dict = {"sh_pct": ln.extra.get("sh_pct"), "deploy": None, "b2b": [], "onice": None,
                  "onice_xg": ln.extra.get("onice_xg"), "stars": ln.extra.get("stars") or [],
-                 "star_cut": None}
+                 "star_cut": None, "gsax": ln.extra.get("gsax")}
     on = ln.extra.get("onice")
     if on:
         out["onice"] = {**on, "value_delta": ctx.scorer.value_stats(
