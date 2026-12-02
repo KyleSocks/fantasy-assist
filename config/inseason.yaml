@@ -47,7 +47,7 @@ goalie_save_pct_k_shots: 1000
 # plus his own goals saved above expected per shot regressed toward his
 # preseason level over goalie_gsax_k_shots. false: plain blend above.
 goalie_gsax: true
-goalie_team_xsv_k_shots: 1500
+goalie_team_xsv_k_shots: 750
 goalie_gsax_k_shots: 2000
 # Share of team games a goalie starts.
 start_share_k_games: 10

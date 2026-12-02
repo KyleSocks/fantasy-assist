@@ -358,7 +358,8 @@ def test_rank_goalies(capsys):
     ln = Line(30, "Goalie", "G", "BBB", 10, {"save_pct": 0.905}, {},
               {"save_pct": 0.901, "shots_against": 28.0}, start_share=0.6)
     gsax.apply({30: ln}, {30: {"sog": 300, "ga": 30, "xga": 36.0}},
-               {"BBB": {"sog": 400, "ga": 50, "xga": 48.0}}, {"sog": 1000, "ga": 100, "xga": 95.0}, {})
+               {"BBB": {"sog": 400, "ga": 50, "xga": 48.0}}, {"sog": 1000, "ga": 100, "xga": 95.0},
+               {"goalie_team_xsv_k_shots": 1500})
     ctx = SimpleNamespace(lines={30: ln}, scorer=SimpleNamespace(per_game={30: 3.0}))
     assert rank_d.goalies(ctx, 5) == 0
     row = next(r for r in capsys.readouterr().out.splitlines() if "Goalie" in r and "BBB" in r)
