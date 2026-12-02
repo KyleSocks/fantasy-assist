@@ -196,6 +196,9 @@ def build_context(db_path: str, league: LeagueConfig,
         # starts from (xg.py)
         from .xg import apply as apply_xg, player_xg
         apply_xg(lines, player_xg(conn, season), acfg, icfg.get("skater_sh_pct_k_shots"))
+        # goalie start share leans on who started his team's last games (starts.py)
+        from .starts import apply as apply_starts, load_starters
+        apply_starts(lines, load_starters(conn, season), icfg)
         # goalies: save % = the shots his team allows + his own skill (gsax.py)
         from .gsax import apply as apply_gsax, load as load_gsax
         apply_gsax(lines, *load_gsax(conn, season), icfg)

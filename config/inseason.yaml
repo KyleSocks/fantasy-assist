@@ -60,6 +60,13 @@ goalie_wins:
   max_factor: 1.4
 # Share of team games a goalie starts.
 start_share_k_games: 10
+# ... then mixed with his share of his team's last recent_games starts
+# (from play-by-play; starts.py) at recent_weight, so a 1A/1B shift or a
+# backup taking the net shows up in days. recent_weight 0 turns it off.
+start_share_recent:
+  recent_games: 10
+  recent_weight: 0.5
+  min_games: 5
 # Opponent strength (goals/shots against and for per game) regresses to the
 # league mean with this many games of league-average prior.
 opponent_k_games: 10

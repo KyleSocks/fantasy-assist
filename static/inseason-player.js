@@ -336,6 +336,11 @@
         ${signed(g.skill * 100, 2)} points (preseason ${signed(g.prior_skill * 100, 2)}), for <b>${sv3(g.save_pct)}</b> on the official scale
         (a plain blend of his save % would say ${sv3(g.blend_save_pct)}).`);
     }
+    const sr = i.starts_recent;
+    if (sr) {
+      rows.push(`Starts: ${sr.starts} of his team's last ${sr.games}, against a season pace of ${pc(sr.before)};
+        mixed in, he's counted for <b>${pc(sr.after)}</b> of games from here.`);
+    }
     const wn = i.wins;
     if (wn) {
       rows.push(`Wins: ${wn.actual} in ${wn.starts} starts; his team's scoring (${Number(wn.team_gf).toFixed(2)}x league) and his goals
