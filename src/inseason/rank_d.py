@@ -34,8 +34,11 @@ def main(argv: list[str] | None = None) -> int:
     if a.stars:
         return stars(ctx, a.top, a.all)
     roles = load_roles(sqlite3.connect(DB_PATH))
+    teams = {r["team"] for r in roles.values() if r.get("team")}
+    role = lambda ln: (label(roles.get(ln.player_id)) or "" if ln.player_id in roles  # noqa: E731
+                       else "out (no recent games)" if ln.team in teams else "")
     if a.pos == "F":
-        return forwards(ctx, roles, a.top)
+        return forwards(ctx, role, a.top)
     want = (lambda p: p == "D") if a.pos == "D" else (lambda p: p not in ("D", "G"))
     lines = [ln for ln in ctx.lines.values() if not ln.is_goalie and want(ln.position)]
     lines.sort(key=lambda ln: -ctx.scorer.per_game.get(ln.player_id, 0.0))
@@ -52,11 +55,11 @@ def main(argv: list[str] | None = None) -> int:
                 if cut else "")
         print(f"{i:>3}  {ln.name[:23]:<24}{(ln.team or "-"):<5}{ctx.scorer.per_game.get(ln.player_id, 0):6.2f}"
               f"  {pct(x.get('xgf_pct')):>6} {num(x.get('xgf60')):>5} {num(x.get('xga60')):>5}"
-              f"  {adj:>6}  {x.get('minutes', 0):5.0f}  {label(roles.get(ln.player_id)) or ''}{note}")
+              f"  {adj:>6}  {x.get('minutes', 0):5.0f}  {role(ln)}{note}")
     return 0
 
 
-def forwards(ctx, roles: dict, top: int) -> int:
+def forwards(ctx, role, top: int) -> int:
     """Top forwards by value a game, with the shooting behind the goals:
     goals a game so far and projected from here; his shooting % so far and
     the shooting % his shot quality is worth (xG per shot on goal, xg.py);
@@ -83,7 +86,7 @@ def forwards(ctx, roles: dict, top: int) -> int:
               f"{ctx.scorer.per_game.get(ln.player_id, 0):6.2f}"
               f"  {f2(g_now)} {f2(ln.blended.get('goals'))}"
               f"  {pct(sh):>5} {pct(xsh):>5}  {f2(ixg):>5} {f2(ln.blended.get('shots')):>4}"
-              f"  {adj:>6}  {pct(oxg):>5}  {label(roles.get(ln.player_id)) or ''}")
+              f"  {adj:>6}  {pct(oxg):>5}  {role(ln)}")
     return 0
 
 
