@@ -66,13 +66,16 @@ def forwards(ctx, role, top: int) -> int:
     """Top forwards by value a game, with the shooting behind the goals:
     goals a game so far and projected from here; his shooting % so far and
     the shooting % his shot quality is worth (xG per shot on goal, xg.py);
+    his finishing factor from past seasons (goals vs xG, history.py);
+    first / second assists and the second-assist adjustment (assists.py);
     individual xG a game; shots a game projected; the on-ice assist
     adjustment; his team's 5v5 xG share with him on; line / PP unit."""
     fw = [ln for ln in ctx.lines.values() if ln.position not in ("D", "G")]
     fw.sort(key=lambda ln: -ctx.scorer.per_game.get(ln.player_id, 0.0))
     pct = lambda x: "  -  " if x is None else f"{x * 100:4.1f}%"   # noqa: E731
     print(f"{'#':>3}  {'player':<24}{'team':<5}{'val/g':>6}  {'G/g':>4} {'proj':>4}"
-          f"  {'SH%':>5} {'xSH%':>5}  {'ixG/g':>5} {'S/g':>4}  {'A adj':>6}  {'xGF%':>5}  role")
+          f"  {'SH%':>5} {'xSH%':>5} {'fin':>4}  {'ixG/g':>5} {'S/g':>4}  {'A adj':>6} {'A1':>3} {'A2':>3}"
+          f" {'A2adj':>6}  {'xGF%':>5}  role")
     for i, ln in enumerate(fw[:top], 1):
         x = ln.extra.get("xg") or {}
         gp = ln.gp or 0
@@ -84,12 +87,17 @@ def forwards(ctx, role, top: int) -> int:
         o = ln.extra.get("onice") or {}
         adj = f"{o['delta_pg']:+.3f}" if o else "   -  "
         oxg = (ln.extra.get("onice_xg") or {}).get("xgf_pct")
+        fn = x.get("finishing")
+        fin = f"{fn['factor']:.2f}" if fn else "  - "
+        a2 = ln.extra.get("a2") or {}
+        a2adj = f"{a2['delta_pg']:+.3f}" if a2 else "   -  "
         f2 = lambda v: "  - " if v is None else f"{v:4.2f}"            # noqa: E731
         print(f"{i:>3}  {ln.name[:23]:<24}{(ln.team or '-'):<5}"
               f"{ctx.scorer.per_game.get(ln.player_id, 0):6.2f}"
               f"  {f2(g_now)} {f2(ln.blended.get('goals'))}"
-              f"  {pct(sh):>5} {pct(xsh):>5}  {f2(ixg):>5} {f2(ln.blended.get('shots')):>4}"
-              f"  {adj:>6}  {pct(oxg):>5}  {role(ln)}")
+              f"  {pct(sh):>5} {pct(xsh):>5} {fin:>4}  {f2(ixg):>5} {f2(ln.blended.get('shots')):>4}"
+              f"  {adj:>6} {a2.get('a1', 0):3d} {a2.get('a2', 0):3d} {a2adj:>6}"
+              f"  {pct(oxg):>5}  {role(ln)}")
     return 0
 
 
@@ -106,12 +114,14 @@ def goalies(ctx, top: int) -> int:
     p3 = lambda x: "  -  " if x is None else f"{x:.3f}"            # noqa: E731
     print(f"{'#':>3}  {'goalie':<24}{'team':<5}{'val/g':>6}  {'start':>5}  {'SOG':>4}"
           f"  {'SV%':>5} {'xSV%':>5} {'GSAx':>5}  {'teamX':>5} {'skill':>6}  {'proj':>5} {'blend':>5}"
-          f"  {'W':>3} {'dsrv':>4}  {'W/GS':>4} {'was':>4}  {'last':>5} {'was':>4}")
+          f"  {'W':>3} {'dsrv':>4}  {'W/GS':>4} {'was':>4}  {'last':>5} {'was':>4}  {'pastGSAx':>8}")
     for i, ln in enumerate(gs[:top], 1):
         x = ln.extra.get("gsax") or {}
         wn = ln.extra.get("wins") or {}
         sr = ln.extra.get("starts_recent")
         last = f"{sr['starts']}/{sr['games']}" if sr else "-"
+        h = x.get("hist")
+        phist = f"{h['xga'] - h['ga']:+.1f}/{h['sog']}" if h else "-"
         sk = f"{x['skill'] * 100:+.2f}" if x else "   -  "
         gsx = f"{x['gsax']:+5.1f}" if x else "  -  "
         print(f"{i:>3}  {ln.name[:23]:<24}{(ln.team or '-'):<5}"
@@ -121,7 +131,8 @@ def goalies(ctx, top: int) -> int:
               f" {p3(x.get('blend_save_pct'))}"
               f"  {wn.get('actual', 0):3d} {wn.get('deserved', 0):4.1f}"
               f"  {ln.blended.get('wins', 0):.2f} {wn.get('before') or 0:.2f}"
-              f"  {last:>5} {sr['before'] * 100 if sr else ln.start_share * 100:3.0f}%")
+              f"  {last:>5} {sr['before'] * 100 if sr else ln.start_share * 100:3.0f}%"
+              f"  {phist:>8}")
     return 0
 
 

@@ -192,10 +192,12 @@ def ingest_current(db_path: str = DEFAULT_DB_ARG, season_id: int | None = None,
             from .advanced import ingest_advanced
             from .xg import ingest_shots
             from .onice import ingest_onice
+            from .pbp_backfill import ingest_backfill
             # shots before deployment: a newly fetched shift chart is
             # tallied for on-ice xG right away when its play-by-play is in
             for step, what in ((ingest_toi_windows, "ice-time windows"),
                                (ingest_shots, "expected goals"),
+                               (ingest_backfill, "play-by-play backfill"),
                                (ingest_deployment, "lines and PP units"),
                                (ingest_onice, "on-ice xG"),
                                (ingest_windows, "stat windows"),
@@ -209,7 +211,8 @@ def ingest_current(db_path: str = DEFAULT_DB_ARG, season_id: int | None = None,
             if notes_out is not None:
                 notes_out.extend(n for n in notes if n.startswith(
                     ("recent-games", "ice-time", "lines and", "stat windows",
-                     "advanced stats", "expected goals", "on-ice xG")))
+                     "advanced stats", "expected goals", "on-ice xG",
+                     "play-by-play backfill")))
             conn.execute("COMMIT")
         except BaseException:
             conn.execute("ROLLBACK")
