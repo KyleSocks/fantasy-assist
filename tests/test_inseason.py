@@ -52,6 +52,8 @@ ICFG = {
     "opponent_k_games": 10,
     "off_night_max_games": 1,
     "hold_margin": 0.15,
+    # these tests check the plain wins blend; wins.py has its own tests
+    "goalie_wins": {"pyth": False, "opponent": False},
 }
 PRIORS = {
     1: {"pg": {"goals": .5, "assists": .5, "shots": 4.0, "blocks": .5,
