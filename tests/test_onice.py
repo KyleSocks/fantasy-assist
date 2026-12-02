@@ -363,3 +363,11 @@ def test_rank_goalies(capsys):
     assert rank_d.goalies(ctx, 5) == 0
     row = next(r for r in capsys.readouterr().out.splitlines() if "Goalie" in r and "BBB" in r)
     assert "0.900 0.880  +6.0" in row and "0.900  +0.70" in row and "0.907 0.901" in row
+
+
+def test_linemate_out_never_raises_by_default():
+    """'Better without him' (xGF/60 3.6 without vs 3.0 overall): capped at
+    1.0, so no positive cut; star_max_factor 1.5 lets it through."""
+    ww = {"xgf60_all": 3.0, "xgf60_without": 3.6, "sec_with": 24000, "sec_without": 12000}
+    assert onice.regressed_factor(ww, 1800, 1.0)[1] == 1.0
+    assert onice.regressed_factor(ww, 1800, 1.5)[1] == pytest.approx(1 + 0.2 * 8000 / 9800)

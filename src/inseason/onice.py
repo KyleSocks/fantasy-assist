@@ -203,6 +203,9 @@ def summary(o: dict) -> dict:
 #                  / (with + apart) seconds: both sides of the split need
 #                  real time, so a big gap over a few shifts together (or
 #                  apart) counts for little
+#   no boosts      capped at ``star_max_factor`` (1.0): a linemate out can
+#                  cut his projection but not raise it (a "better without
+#                  him" split is mostly who else he played with)
 #   which ones     only his top ``star_cut_top`` key forwards (by points)
 #                  move his projection; a depth winger out doesn't
 #   several out    forwards who play together (each with >= half of the
@@ -271,14 +274,14 @@ def is_out(q: int, team: str | None, roles: dict[int, dict], latest: dict[str, s
     return bool(r.get("date")) and r["date"] < latest.get(team, "")
 
 
-def regressed_factor(ww: dict, k_sec: float) -> tuple[float, float] | None:
+def regressed_factor(ww: dict, k_sec: float, hi: float = 1.5) -> tuple[float, float] | None:
     """(raw, regressed) xGF/60 without / overall; None without data."""
     if not ww["xgf60_all"] or ww["xgf60_without"] is None:
         return None
     f = ww["xgf60_without"] / ww["xgf60_all"]
     tw, ta = ww["sec_with"], ww["sec_without"]
     t = tw * ta / (tw + ta) if tw + ta > 0 else 0.0
-    return f, min(1.5, max(0.5, 1 + (f - 1) * t / (t + k_sec)))
+    return f, min(hi, max(0.5, 1 + (f - 1) * t / (t + k_sec)))
 
 
 def combine(out: list[dict], pairs: dict[int, dict[int, dict]]) -> float:
@@ -329,7 +332,7 @@ def apply_star_out(lines: dict, pairs: dict[int, dict[int, dict]], roles: dict[i
         stars = []
         for q, share in key_forwards(pid, pairs[pid], positions, min_share, quality):
             ww = with_without(pairs[pid][pid], pairs[pid][q])
-            rf = regressed_factor(ww, k_sec)
+            rf = regressed_factor(ww, k_sec, cfg.get("star_max_factor", 1.0))
             stars.append({"id": q, "name": lines[q].name if q in lines else str(q),
                           "share": share, **ww,
                           "out": is_out(q, ln.team, roles, latest,

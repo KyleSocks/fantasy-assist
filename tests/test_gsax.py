@@ -79,8 +79,24 @@ def test_load_by_goalie_team_and_league():
     x20 = xg.prob(dict(xg.DEFAULT), 20.0, 10.0, 0, 0, "ev", "wrist")
     x40 = xg.prob(dict(xg.DEFAULT), 40.0, 10.0, 0, 0, "ev", "wrist")
     goalies, teams, league = gsax.load(conn, 20262027)
+    # calibrated: league xGA scaled to league goals (1)
+    c = 1 / (3 * x20 + x40)
+    assert league["calibration"] == pytest.approx(c) and league["xga"] == pytest.approx(1.0)
     assert goalies[30]["sog"] == 2 and goalies[30]["ga"] == 1
-    assert goalies[30]["xga"] == pytest.approx(2 * x20 + x40)
+    assert goalies[30]["xga"] == pytest.approx((2 * x20 + x40) * c)
     assert teams["BBB"] == goalies[30] and teams["AAA"]["sog"] == 1
-    assert league["sog"] == 3 and league["xga"] == pytest.approx(3 * x20 + x40)
+    assert league["sog"] == 3
     assert gsax.load(sqlite3.connect(":memory:"), 20262027) == ({}, {}, {})
+
+
+def test_team_ids_from_shooters_when_teams_table_has_none():
+    """The teams table only has abbrevs (rosters.py): team ids come from the
+    shooters' current teams, by majority."""
+    conn = _db()
+    conn.execute("UPDATE teams SET team_id = NULL")
+    conn.execute("CREATE TABLE players (player_id INTEGER PRIMARY KEY, current_team_abbrev TEXT)")
+    conn.executemany("INSERT INTO players VALUES (?,?)", [(901, "AAA"), (902, "BBB")])
+    conn.executemany(f"INSERT INTO shots VALUES ({','.join('?' * 18)})", [
+        shot(1, 1, 30, "goal", 1), shot(2, 1, 30, "shot-on-goal"), shot(6, 2, 40, "shot-on-goal")])
+    goalies, teams, league = gsax.load(conn, 20262027)
+    assert teams["BBB"]["sog"] == 2 and teams["AAA"]["sog"] == 1
