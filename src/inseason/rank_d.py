@@ -75,7 +75,7 @@ def forwards(ctx, role, top: int) -> int:
     pct = lambda x: "  -  " if x is None else f"{x * 100:4.1f}%"   # noqa: E731
     print(f"{'#':>3}  {'player':<24}{'team':<5}{'val/g':>6}  {'G/g':>4} {'proj':>4}"
           f"  {'SH%':>5} {'xSH%':>5} {'fin':>4}  {'ixG/g':>5} {'S/g':>4}  {'A adj':>6} {'A1':>3} {'A2':>3}"
-          f" {'A2adj':>6}  {'xGF%':>5}  role")
+          f" {'A2adj':>6}  {'xGF%':>5}  {'trend':<5}  role")
     for i, ln in enumerate(fw[:top], 1):
         x = ln.extra.get("xg") or {}
         gp = ln.gp or 0
@@ -91,13 +91,15 @@ def forwards(ctx, role, top: int) -> int:
         fin = f"{fn['factor']:.2f}" if fn else "  - "
         a2 = ln.extra.get("a2") or {}
         a2adj = f"{a2['delta_pg']:+.3f}" if a2 else "   -  "
+        st = (ln.extra.get("trend") or {}).get("state")
+        trend = {"declining": "down", "rising": "up"}.get(st, "")
         f2 = lambda v: "  - " if v is None else f"{v:4.2f}"            # noqa: E731
         print(f"{i:>3}  {ln.name[:23]:<24}{(ln.team or '-'):<5}"
               f"{ctx.scorer.per_game.get(ln.player_id, 0):6.2f}"
               f"  {f2(g_now)} {f2(ln.blended.get('goals'))}"
               f"  {pct(sh):>5} {pct(xsh):>5} {fin:>4}  {f2(ixg):>5} {f2(ln.blended.get('shots')):>4}"
               f"  {adj:>6} {a2.get('a1', 0):3d} {a2.get('a2', 0):3d} {a2adj:>6}"
-              f"  {pct(oxg):>5}  {role(ln)}")
+              f"  {pct(oxg):>5}  {trend:<5}  {role(ln)}")
     return 0
 
 

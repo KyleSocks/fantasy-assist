@@ -279,7 +279,8 @@ def _projection_inputs(ctx, pid: int, start: str) -> dict:
     out: dict = {"sh_pct": ln.extra.get("sh_pct"), "deploy": None, "b2b": [], "onice": None,
                  "onice_xg": ln.extra.get("onice_xg"), "stars": ln.extra.get("stars") or [],
                  "star_cut": None, "gsax": ln.extra.get("gsax"),
-                 "wins": ln.extra.get("wins"), "starts_recent": ln.extra.get("starts_recent")}
+                 "wins": ln.extra.get("wins"), "starts_recent": ln.extra.get("starts_recent"),
+                 "trend": ln.extra.get("trend")}
     on = ln.extra.get("onice")
     if on:
         out["onice"] = {**on, "value_delta": ctx.scorer.value_stats(

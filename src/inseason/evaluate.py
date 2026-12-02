@@ -192,6 +192,9 @@ def build_context(db_path: str, league: LeagueConfig,
         apply_advanced(lines, adv, acfg, icfg.get("skater_k_games") or {},
                        load_inputs(conn, season, adv, acfg), load_onice(conn, season),
                        load_hist(conn, season), season)
+        # season-by-season points trend: declining veterans, rising kids (decline.py)
+        from .decline import apply as apply_trend, load as load_trend
+        apply_trend(lines, *load_trend(conn, season), season, as_of, icfg)
         # second assists regressed toward what his first assists bring (assists.py)
         from .assists import apply as apply_a2, load as load_a2
         apply_a2(lines, load_a2(conn, season), icfg,
@@ -201,7 +204,7 @@ def build_context(db_path: str, league: LeagueConfig,
         from .xg import apply as apply_xg, player_xg
         # past seasons' play-by-play: finishing talent, goalie GSAx history
         from .history import finishing, load as load_history
-        hist_shooters, hist_goalies = load_history(conn, season)
+        hist_shooters, hist_goalies = load_history(conn, season, acfg.get("history_weights"))
         apply_xg(lines, player_xg(conn, season), acfg, icfg.get("skater_sh_pct_k_shots"),
                  finishing(hist_shooters, acfg.get("finishing_k_xg", 40)))
         # goalie start share leans on who started his team's last games (starts.py)

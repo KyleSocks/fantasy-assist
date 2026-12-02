@@ -3,7 +3,9 @@ and goalies' goals saved above expected.
 
 From every unblocked, non-empty-net, non-shootout shot of the past
 ``HIST_SEASONS`` seasons stored so far, with xG from the current model and
-each season calibrated so its xG adds up to its goals:
+each season calibrated so its xG adds up to its goals; seasons weighted
+``history_weights`` (3/2/1, last season first) so a player in decline is
+judged mostly on his recent ones:
 
   shooters   goals and individual xG -> finishing = (G + k) / (ixG + k),
              k = ``finishing_k_xg``: how much better or worse than the
@@ -23,9 +25,16 @@ from . import xg as xg_mod
 from .advanced import HIST_SEASONS, past_seasons
 
 
-def load(conn: sqlite3.Connection, season: int) -> tuple[dict, dict]:
-    """({shooter: {"goals", "ixg", "sog"}}, {goalie: {"sog", "ga", "xga"}})."""
+def load(conn: sqlite3.Connection, season: int,
+         weights: list[float] | None = None) -> tuple[dict, dict]:
+    """({shooter: {"goals", "ixg", "sog"}}, {goalie: {"sog", "ga", "xga"}}),
+    each season's numbers weighted by ``weights`` (most recent first,
+    scaled so last season counts in full): a player in decline is judged
+    mostly on his recent seasons."""
     seasons = past_seasons(season, HIST_SEASONS)
+    w = list(weights or [3, 2, 1]) + [0] * HIST_SEASONS
+    top = max(w[:HIST_SEASONS]) or 1
+    sw = {s: w[i] / top for i, s in enumerate(seasons)}
     try:
         c = xg_mod.coefs(conn)
         rows = list(conn.execute(
@@ -52,17 +61,20 @@ def load(conn: sqlite3.Connection, season: int) -> tuple[dict, dict]:
     shooters: dict[int, dict] = {}
     goalies: dict[int, dict] = {}
     for (s, shooter, goalie, *_f, goal, kind), x in zip(rows, p):
-        x = float(x) * cal[s]
+        k = sw[s]
+        if not k:
+            continue
+        x = float(x) * cal[s] * k
         on_goal = kind in ("shot-on-goal", "goal")
         if shooter:
-            o = shooters.setdefault(shooter, {"goals": 0, "ixg": 0.0, "sog": 0})
-            o["goals"] += goal
+            o = shooters.setdefault(shooter, {"goals": 0.0, "ixg": 0.0, "sog": 0.0})
+            o["goals"] += goal * k
             o["ixg"] += x
-            o["sog"] += on_goal
+            o["sog"] += on_goal * k
         if goalie:
-            o = goalies.setdefault(goalie, {"sog": 0, "ga": 0, "xga": 0.0})
-            o["sog"] += on_goal
-            o["ga"] += goal
+            o = goalies.setdefault(goalie, {"sog": 0.0, "ga": 0.0, "xga": 0.0})
+            o["sog"] += on_goal * k
+            o["ga"] += goal * k
             o["xga"] += x
     return shooters, goalies
 

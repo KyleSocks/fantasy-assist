@@ -336,6 +336,17 @@
         ${signed(g.skill * 100, 2)} points (preseason ${signed(g.prior_skill * 100, 2)}), for <b>${sv3(g.save_pct)}</b> on the official scale
         (a plain blend of his save % would say ${sv3(g.blend_save_pct)}).`);
     }
+    const tr = i.trend;
+    if (tr && tr.series && tr.series.length >= 2) {
+      const ser = tr.series.map(([l, v]) => `${esc(l)} ${Number(v).toFixed(2)}`).join(" → ");
+      const note = tr.state === "declining"
+        ? ` <b class="neg">Declining</b>: down two seasons running at ${Math.floor(tr.age)}. The projection still carries some of his
+           older seasons, so lean below it for keepers and trades.`
+        : tr.state === "rising"
+        ? ` <b class="pos">Rising</b>: up two seasons running at ${Math.floor(tr.age)}; the projection may be a step behind.`
+        : "";
+      rows.push(`Points a game by season: ${ser}.${note}`);
+    }
     const sr = i.starts_recent;
     if (sr) {
       rows.push(`Starts: ${sr.starts} of his team's last ${sr.games}, against a season pace of ${pc(sr.before)};
