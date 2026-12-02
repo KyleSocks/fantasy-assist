@@ -220,3 +220,14 @@ def test_star_load_pairs_from_db():
     onice.store_game(conn, 1, game(), POS)
     p = onice.load_pairs(conn, 20262027)
     assert p[1][1]["sec"] == 980 and p[1][11]["sec"] == 980 and 4 not in p[1]
+
+
+def test_rank_d_stars_prints_pairs(capsys):
+    from types import SimpleNamespace
+    from src.inseason import rank_d
+    lines = {11: _d(), 1: _f()}
+    onice.apply_star_out(lines, _pairs(), {}, {}, {"star_min_share": 0.4})
+    ctx = SimpleNamespace(lines=lines, scorer=SimpleNamespace(per_game={11: 4.0}))
+    assert rank_d.stars(ctx, 10) == 0
+    out = capsys.readouterr().out
+    assert "Dee" in out and "Fwd" in out and " 67%" in out and "3.60  1.80" in out
