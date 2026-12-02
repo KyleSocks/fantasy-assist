@@ -53,7 +53,7 @@ def load(conn: sqlite3.Connection, season: int) -> tuple[dict, dict, dict]:
             " FROM shots s JOIN schedule g ON g.game_id = s.game_id"
             " WHERE g.season_id=? AND s.empty_net = 0 AND s.kind != 'blocked-shot'"
             " AND s.dist IS NOT NULL AND s.goalie IS NOT NULL AND s.period < 5", (season,)))
-        abbrev = team_abbrevs(conn, rows)
+        abbrev = team_abbrevs(conn, ((r[1], r[11]) for r in rows))
     except sqlite3.OperationalError:
         return {}, {}, {}
     if not rows:
@@ -104,9 +104,10 @@ def load(conn: sqlite3.Connection, season: int) -> tuple[dict, dict, dict]:
     return goalies, teams, league
 
 
-def team_abbrevs(conn: sqlite3.Connection, rows: list) -> dict[int, str]:
-    """{team id: abbrev}: the teams table when it has ids, otherwise each
-    id's most common current team among its shooters."""
+def team_abbrevs(conn: sqlite3.Connection, pairs) -> dict[int, str]:
+    """{team id: abbrev} from (shooting team id, shooter) pairs: the teams
+    table when it has ids, otherwise each id's most common current team
+    among its shooters."""
     try:
         known = {t: a for t, a in conn.execute("SELECT team_id, abbrev FROM teams")
                  if t is not None}
@@ -117,10 +118,10 @@ def team_abbrevs(conn: sqlite3.Connection, rows: list) -> dict[int, str]:
     except sqlite3.OperationalError:
         cur = {}
     votes: dict[int, dict[str, int]] = {}
-    for r in rows:
-        a = cur.get(r[11])
+    for tid, shooter in pairs:
+        a = cur.get(shooter)
         if a:
-            v = votes.setdefault(r[1], {})
+            v = votes.setdefault(tid, {})
             v[a] = v.get(a, 0) + 1
     out = {t: max(v, key=v.get) for t, v in votes.items()}
     out.update(known)
