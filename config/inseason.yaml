@@ -52,6 +52,15 @@ goalie_gsax_k_shots: 2000
 # past seasons' GSAx (history.py) count toward his preseason skill with this
 # many shots of the projection's view mixed in
 goalie_hist_k_shots: 1500
+# Points-a-game trend by season (decline.py, shown not modelled): a player
+# 30+ who dropped at least `step` twice running is "declining"; 25 or
+# younger who climbed twice running is "rising"
+trend:
+  min_gp: 20
+  min_gp_now: 10
+  step: 0.08
+  old_age: 30
+  young_age: 25
 # Play-by-play backfill (pbp_backfill.py): this season's games missing
 # assist data, then the past 3 seasons' games, this many a refresh. To do
 # it all at once: python -m src.inseason.pbp_backfill --games 4000
@@ -217,6 +226,8 @@ advanced:
   # finishing talent (history.py): past seasons' goals vs xG, (G + k) /
   # (xG + k), scales his xG per shot; 0 = off
   finishing_k_xg: 40
+  # past seasons in finishing and goalie GSAx history, last season first
+  history_weights: [3, 2, 1]
   onice_flag_pts: 0.025       # on-ice SH% this far from league is worth a note
   onice_flag_shots: 100
 # Alerts about your team (injury tags, IR moves, line / PP changes, your
