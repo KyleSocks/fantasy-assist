@@ -10,7 +10,9 @@ From every unblocked, non-empty-net shot stored by xg.py (with the goalie
 in net), this season:
 
   his numbers       SOG faced, goals allowed, xGA (xG of every unblocked
-                    shot he faced)
+                    shot he faced, scaled so the league's xGA = its goals)
+  teams             a shot's defending team is the other team in the game;
+                    team ids map to abbrevs by the shooters' current teams
   GSAx              xGA - goals allowed; per shot on goal it is exactly his
                     save % minus his expected save % (1 - xGA / SOG)
   team quality      the team's expected save % from here: 1 - (league xGA
@@ -41,15 +43,16 @@ def load(conn: sqlite3.Connection, season: int) -> tuple[dict, dict, dict]:
         c = xg_mod.coefs(conn)
         rows = list(conn.execute(
             "SELECT s.game_id, s.team_id, s.goalie, s.dist, s.angle, s.rebound, s.rush,"
-            " s.strength, s.shot_type, s.is_goal, s.kind"
+            " s.strength, s.shot_type, s.is_goal, s.kind, s.shooter"
             " FROM shots s JOIN schedule g ON g.game_id = s.game_id"
             " WHERE g.season_id=? AND s.empty_net = 0 AND s.kind != 'blocked-shot'"
             " AND s.dist IS NOT NULL AND s.goalie IS NOT NULL", (season,)))
-        abbrev = dict(conn.execute("SELECT team_id, abbrev FROM teams"))
+        abbrev = team_abbrevs(conn, rows)
     except sqlite3.OperationalError:
         return {}, {}, {}
     if not rows:
         return {}, {}, {}
+    rows = [r[:11] for r in rows]
     teams_in: dict[int, set] = {}
     for gid, tid, *_ in rows:
         teams_in.setdefault(gid, set()).add(tid)
@@ -75,7 +78,38 @@ def load(conn: sqlite3.Connection, season: int) -> tuple[dict, dict, dict]:
             t = abbrev.get(next(iter(other)))
             if t:
                 add(teams.setdefault(t, {"sog": 0, "ga": 0, "xga": 0.0}), on_goal, goal, x)
+    # calibrate: league xGA = league goals, so GSAx is measured against
+    # the league's actual finishing (the xG fit can run a little high or
+    # low on these shots) and stays on the same footing as his preseason
+    # save % vs the league's
+    c = league["ga"] / league["xga"] if league["xga"] else 1.0
+    for d in (*goalies.values(), *teams.values(), league):
+        d["xga"] *= c
+    league["calibration"] = c
     return goalies, teams, league
+
+
+def team_abbrevs(conn: sqlite3.Connection, rows: list) -> dict[int, str]:
+    """{team id: abbrev}: the teams table when it has ids, otherwise each
+    id's most common current team among its shooters."""
+    try:
+        known = {t: a for t, a in conn.execute("SELECT team_id, abbrev FROM teams")
+                 if t is not None}
+    except sqlite3.OperationalError:
+        known = {}
+    try:
+        cur = dict(conn.execute("SELECT player_id, current_team_abbrev FROM players"))
+    except sqlite3.OperationalError:
+        cur = {}
+    votes: dict[int, dict[str, int]] = {}
+    for r in rows:
+        a = cur.get(r[11])
+        if a:
+            v = votes.setdefault(r[1], {})
+            v[a] = v.get(a, 0) + 1
+    out = {t: max(v, key=v.get) for t, v in votes.items()}
+    out.update(known)
+    return out
 
 
 def split(g: dict, team: dict | None, league: dict, prior_sv: float, cfg: dict) -> dict | None:
