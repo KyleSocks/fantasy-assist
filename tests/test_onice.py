@@ -188,7 +188,7 @@ def _lines():
             2: _f(2, name="Other", pts=0.3)}
 
 
-CFG_S = {"star_min_share": 0.3, "star_k_sec": 3600}
+CFG_S = {"star_min_share": 0.3, "star_k_sec": 1800, "star_cut_top": 2}
 
 
 def test_with_without_and_key_forwards():
@@ -207,9 +207,9 @@ def test_with_without_and_key_forwards():
 
 
 def test_one_key_forward_out():
-    """Wing (1) out: f = 1.8/3.0 = .6; T = 12,000 s, k = 3,600 -> f' = 1 -
-    .4 x 12000/15600 = .692308. 5v5 share 6 of 10 = .6. Change = .5 x .6 x
-    -.307692 = -.092308 a game."""
+    """Wing (1) out: f = 1.8/3.0 = .6; 24,000 s with, 12,000 apart -> T =
+    24000 x 12000 / 36000 = 8,000; k = 1,800 -> f' = 1 - .4 x 8000/9800 =
+    .673469. 5v5 share 6 of 10 = .6. Change = .5 x .6 x -.326531 = -.097959."""
     roles = {1: {"team": "COL", "date": "2026-11-20"},      # missed the 11-24 game
              3: {"team": "COL", "date": "2026-11-24"},
              11: {"team": "COL", "date": "2026-11-24"}}
@@ -218,9 +218,9 @@ def test_one_key_forward_out():
     st = lines[11].extra["stars"]
     assert [s["name"] for s in st] == ["Star", "Wing"] and [s["out"] for s in st] == [False, True]
     cut = lines[11].extra["star_cut"]
-    assert cut["out"] == ["Wing"] and cut["factor"] == pytest.approx(0.692308, abs=1e-6)
-    assert cut["delta_pg"] == pytest.approx(-0.092308, abs=1e-6)
-    assert lines[11].blended["assists"] == pytest.approx(0.407692, abs=1e-6)
+    assert cut["out"] == ["Wing"] and cut["factor"] == pytest.approx(0.673469, abs=1e-6)
+    assert cut["delta_pg"] == pytest.approx(-0.097959, abs=1e-6)
+    assert lines[11].blended["assists"] == pytest.approx(0.402041, abs=1e-6)
     # he's back: splits still there, no cut
     roles[1]["date"] = "2026-11-24"
     lines = _lines()
@@ -234,20 +234,20 @@ def test_one_key_forward_out():
 
 
 def test_two_out_separate_lines_multiply_linemates_count_once():
-    """Star (3) without: 17 xGF / 24,000 s = 2.55 a 60 -> f = .85; T =
-    24,000 -> f' = 1 - .15 x 24000/27600 = .869565. Wing f' = .692308.
-    Separate lines: .692308 x .869565 = .602007. Same line: the bigger drop
-    alone, .692308."""
+    """Star (3) without: 17 xGF / 24,000 s = 2.55 a 60 -> f = .85; 12,000
+    with, 24,000 apart -> T = 8,000 -> f' = 1 - .15 x 8000/9800 = .877551.
+    Wing f' = .673469. Separate lines: .673469 x .877551 = .591004. Same
+    line: the bigger drop alone, .673469."""
     roles = {1: {"team": "COL", "date": "2026-11-20"}, 3: {"team": "COL", "date": "2026-11-20"},
              11: {"team": "COL", "date": "2026-11-24"}}
     lines = _lines()
     onice.apply_star_out(lines, _pairs(), roles, {}, CFG_S)
     cut = lines[11].extra["star_cut"]
     assert set(cut["out"]) == {"Star", "Wing"}
-    assert cut["factor"] == pytest.approx(0.692308 * 0.869565, abs=1e-6)
+    assert cut["factor"] == pytest.approx(0.673469 * 0.877551, abs=1e-6)
     lines = _lines()
     onice.apply_star_out(lines, _pairs(together=True), roles, {}, CFG_S)
-    assert lines[11].extra["star_cut"]["factor"] == pytest.approx(0.692308, abs=1e-6)
+    assert lines[11].extra["star_cut"]["factor"] == pytest.approx(0.673469, abs=1e-6)
 
 
 def test_star_load_pairs_from_db():
@@ -315,3 +315,20 @@ def test_out_when_role_is_only_ice_time_windows():
     lines = _lines()
     onice.apply_star_out(lines, _pairs(), roles, {}, CFG_S)
     assert lines[11].extra["star_cut"]["out"] == ["Star"]
+
+
+def test_small_with_sample_counts_less_and_only_top_forwards_cut():
+    """Same 1.8 vs 3.0 gap (f = .6) but only 1,200 s together and 34,800
+    apart: T = 1200 x 34800 / 36000 = 1,160 -> f' = 1 - .4 x 1160/2960 =
+    .843243 (the old apart-only weight would give .6 x ...: 1 - .4 x
+    34800/36600 = .619672). And with star_cut_top 1 only the Star counts:
+    Wing out -> listed, no cut."""
+    ww = {"xgf60_all": 3.0, "xgf60_without": 1.8, "sec_with": 1200, "sec_without": 34800}
+    assert onice.regressed_factor(ww, 1800)[1] == pytest.approx(0.843243, abs=1e-6)
+    roles = {1: {"team": "COL", "date": "2026-11-20"}, 3: {"team": "COL", "date": "2026-11-24"},
+             11: {"team": "COL", "date": "2026-11-24"}}
+    lines = _lines()
+    onice.apply_star_out(lines, _pairs(), roles, {}, {**CFG_S, "star_cut_top": 1})
+    st = {s["name"]: (s["out"], s["counts"]) for s in lines[11].extra["stars"]}
+    assert st == {"Star": (False, True), "Wing": (True, False)}
+    assert "star_cut" not in lines[11].extra
