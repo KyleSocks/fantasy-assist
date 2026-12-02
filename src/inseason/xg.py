@@ -168,7 +168,8 @@ def fit(X: np.ndarray, y: np.ndarray, start: np.ndarray, l2: float = 1.0,
 def _unblocked(conn: sqlite3.Connection):
     return list(conn.execute(
         "SELECT dist, angle, rebound, rush, strength, shot_type, is_goal, shooter, kind FROM shots"
-        " WHERE kind != 'blocked-shot' AND empty_net = 0 AND dist IS NOT NULL"))
+        " WHERE kind != 'blocked-shot' AND empty_net = 0 AND dist IS NOT NULL"
+        " AND period < 5"))          # 5 = the shootout
 
 
 def refit(conn: sqlite3.Connection, as_of: str) -> dict:
@@ -229,7 +230,7 @@ def player_xg(conn: sqlite3.Connection, season: int) -> dict[int, dict]:
             "SELECT s.shooter, s.dist, s.angle, s.rebound, s.rush, s.strength, s.shot_type,"
             " s.is_goal, s.kind FROM shots s JOIN schedule g ON g.game_id = s.game_id"
             " WHERE g.season_id=? AND s.empty_net = 0 AND s.kind != 'blocked-shot'"
-            " AND s.dist IS NOT NULL", (season,)))
+            " AND s.dist IS NOT NULL AND s.period < 5", (season,)))
     except sqlite3.OperationalError:
         return {}
     rows = [r for r in rows if r[0] is not None]

@@ -15,10 +15,10 @@ G = {"sog": 300, "ga": 30, "xga": 36.0}
 
 def test_split_hand_worked():
     """League .900 save %, .095 xG per SOG. Team allows .12 xG per SOG over
-    400: expected save % 1 - (.095 x 1500 + 48) / 1900 = .899737. Goalie:
-    .900 on shots worth .880 -> GSAx +6; prior .905 = +.005 skill;
+    400, k 1500: expected save % 1 - (.095 x 1500 + 48) / 1900 = .899737.
+    Goalie: .900 on shots worth .880 -> GSAx +6; prior .905 = +.005 skill;
     (.005 x 2000 + 6) / 2300 = .0069565. Save % = .906694."""
-    s = gsax.split(G, TEAM, LEAGUE, 0.905, {})
+    s = gsax.split(G, TEAM, LEAGUE, 0.905, {"goalie_team_xsv_k_shots": 1500})
     assert s["gsax"] == 6 and s["sv"] == pytest.approx(0.9) and s["xsv"] == pytest.approx(0.88)
     assert s["team_xsv"] == pytest.approx(0.899737, abs=1e-6)
     assert s["prior_skill"] == pytest.approx(0.005)
@@ -28,7 +28,7 @@ def test_split_hand_worked():
 
 
 def test_split_no_team_data_uses_league():
-    s = gsax.split(G, None, LEAGUE, 0.900, {})
+    s = gsax.split(G, None, LEAGUE, 0.900, {"goalie_team_xsv_k_shots": 1500})
     assert s["team_xsv"] == pytest.approx(0.905)
 
 
@@ -37,7 +37,7 @@ def test_apply_replaces_save_pct_and_redoes_saves_and_ga():
               {"save_pct": 0.901, "shots_against": 28.0, "saves": 25.228, "goals_against": 2.772,
                "wins": 0.5, "shutouts": 0.05})
     lines = {30: ln}
-    gsax.apply(lines, {30: G}, {"BBB": TEAM}, LEAGUE, {})
+    gsax.apply(lines, {30: G}, {"BBB": TEAM}, LEAGUE, {"goalie_team_xsv_k_shots": 1500})
     b = ln.blended
     assert b["save_pct"] == pytest.approx(0.906694, abs=1e-6)
     assert b["saves"] == pytest.approx(28 * 0.906694, abs=1e-4)
@@ -100,3 +100,29 @@ def test_team_ids_from_shooters_when_teams_table_has_none():
         shot(1, 1, 30, "goal", 1), shot(2, 1, 30, "shot-on-goal"), shot(6, 2, 40, "shot-on-goal")])
     goalies, teams, league = gsax.load(conn, 20262027)
     assert teams["BBB"]["sog"] == 2 and teams["AAA"]["sog"] == 1
+
+
+def test_official_scale_offset():
+    """Official league save % .910 vs .900 on play-by-play shots: +.010
+    offset, and his preseason .905 is -.005 against the official league.
+    Team .899737 (as above) + .010 + (-.005 x 2000 + 6)/2300 = -.0017391
+    -> .907998."""
+    lg = dict(LEAGUE, official_sv=0.910)
+    s = gsax.split(G, TEAM, lg, 0.905, {"goalie_team_xsv_k_shots": 1500})
+    assert s["offset"] == pytest.approx(0.010) and s["prior_skill"] == pytest.approx(-0.005)
+    assert s["skill"] == pytest.approx(-0.0017391, abs=1e-7)
+    assert s["save_pct"] == pytest.approx(0.907998, abs=1e-6)
+
+
+def test_shootout_and_official_league():
+    conn = _db()
+    conn.execute("CREATE TABLE goalie_current (player_id INTEGER, season_id INTEGER,"
+                 " saves INTEGER, shots_against INTEGER)")
+    conn.execute("INSERT INTO goalie_current VALUES (30, 20262027, 905, 1000)")
+    so = list(shot(9, 1, 30, "goal", 1))
+    so[2] = 5                                           # shootout attempt
+    conn.executemany(f"INSERT INTO shots VALUES ({','.join('?' * 18)})",
+                     [shot(2, 1, 30, "shot-on-goal"), tuple(so)])
+    goalies, _, league = gsax.load(conn, 20262027)
+    assert goalies[30]["ga"] == 0 and goalies[30]["sog"] == 1
+    assert league["official_sv"] == pytest.approx(0.905)

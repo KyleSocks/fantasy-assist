@@ -333,7 +333,7 @@
       rows.push(`Save %: <b>${sv3(g.sv)}</b> on ${g.sog} shots on goal; the shots he faced were worth ${sv3(g.xsv)}
         (league ${sv3(g.league_xsv)}), so he's <span class="${cls(g.gsax)}">${signed(g.gsax, 1)}</span> goals saved above expected.
         From here: his team's shot quality is worth <b>${sv3(g.team_xsv)}</b>, and his own skill counts as
-        ${signed(g.skill * 100, 2)} points (preseason ${signed(g.prior_skill * 100, 2)}), for <b>${sv3(g.save_pct)}</b>
+        ${signed(g.skill * 100, 2)} points (preseason ${signed(g.prior_skill * 100, 2)}), for <b>${sv3(g.save_pct)}</b> on the official scale
         (a plain blend of his save % would say ${sv3(g.blend_save_pct)}).`);
     }
     if (i.b2b && i.b2b.length) {

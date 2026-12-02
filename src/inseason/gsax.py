@@ -20,9 +20,13 @@ in net), this season:
                     k = ``goalie_team_xsv_k_shots`` (all the team's goalies)
   skill             GSAx per SOG from here: (prior skill x k + GSAx) /
                     (k + SOG), k = ``goalie_gsax_k_shots``; prior skill = his
-                    preseason save % minus this season's league save %
-  save %            team quality + skill; saves and goals against follow from
-                    it (model.py: shots against per start x save %)
+                    preseason save % minus this season's official league
+                    save % (stats API)
+  save %            team quality + skill + (official league save % - play-
+                    by-play league save %: the two count shots a little
+                    differently); saves and goals against follow from it
+                    (model.py: shots against per start x save %)
+  shootout          left out (period 5)
 
 ``extra["gsax"]`` carries it all, with the plain blended save % it replaced.
 Goalies with no stored shots keep the plain blend.
@@ -46,7 +50,7 @@ def load(conn: sqlite3.Connection, season: int) -> tuple[dict, dict, dict]:
             " s.strength, s.shot_type, s.is_goal, s.kind, s.shooter"
             " FROM shots s JOIN schedule g ON g.game_id = s.game_id"
             " WHERE g.season_id=? AND s.empty_net = 0 AND s.kind != 'blocked-shot'"
-            " AND s.dist IS NOT NULL AND s.goalie IS NOT NULL", (season,)))
+            " AND s.dist IS NOT NULL AND s.goalie IS NOT NULL AND s.period < 5", (season,)))
         abbrev = team_abbrevs(conn, rows)
     except sqlite3.OperationalError:
         return {}, {}, {}
@@ -86,6 +90,15 @@ def load(conn: sqlite3.Connection, season: int) -> tuple[dict, dict, dict]:
     for d in (*goalies.values(), *teams.values(), league):
         d["xga"] *= c
     league["calibration"] = c
+    # the league's official save % (stats API): the scale save % projections
+    # and preseason priors are on
+    try:
+        sv, sa = conn.execute("SELECT SUM(saves), SUM(shots_against) FROM goalie_current"
+                              " WHERE season_id=?", (season,)).fetchone()
+        if sa:
+            league["official_sv"] = sv / sa
+    except sqlite3.OperationalError:
+        pass
     return goalies, teams, league
 
 
@@ -116,20 +129,27 @@ def split(g: dict, team: dict | None, league: dict, prior_sv: float, cfg: dict) 
     """The save % split for one goalie (module docstring), or None."""
     if not g.get("sog") or not league.get("sog"):
         return None
-    k_team = cfg.get("goalie_team_xsv_k_shots", 1500)
+    k_team = cfg.get("goalie_team_xsv_k_shots", 750)
     k_skill = cfg.get("goalie_gsax_k_shots", 2000)
     lg_sv = 1 - league["ga"] / league["sog"]
     lg_xrate = league["xga"] / league["sog"]
+    # play-by-play shots on goal and the official shots-against count a bit
+    # differently; projections are on the official scale, so the split is
+    # shifted by the league's difference and his preseason skill is
+    # measured against the official league save %
+    official = league.get("official_sv", lg_sv)
+    offset = official - lg_sv
     t = team or {"sog": 0, "xga": 0.0}
     team_xsv = 1 - (lg_xrate * k_team + t["xga"]) / (k_team + t["sog"])
     gsax = g["xga"] - g["ga"]
-    prior_skill = prior_sv - lg_sv
+    prior_skill = prior_sv - official
     skill = (prior_skill * k_skill + gsax) / (k_skill + g["sog"])
-    sv = min(0.95, max(0.85, team_xsv + skill))
+    sv = min(0.95, max(0.85, team_xsv + offset + skill))
     return {"sog": g["sog"], "ga": g["ga"], "xga": g["xga"], "gsax": gsax,
             "sv": 1 - g["ga"] / g["sog"], "xsv": 1 - g["xga"] / g["sog"],
             "team_sog": t["sog"], "team_xsv": team_xsv,
             "league_sv": lg_sv, "league_xsv": 1 - lg_xrate,
+            "official_sv": official, "offset": offset,
             "prior_skill": prior_skill, "skill": skill, "save_pct": sv}
 
 
