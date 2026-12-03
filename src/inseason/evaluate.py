@@ -520,11 +520,25 @@ def hold_check(ctx: Context, pid: int, start: str, days: int) -> dict:
     avg_ros = ctx.avg_team_games(start, ctx.fantasy_end())
     vpg = sc.per_game[pid]
     margin = ctx.icfg["hold_margin"]
-    if vpg >= repl + margin * abs(repl) and vpg > 0:
+    # rest of season over replacement, with his real schedule and playoff
+    # weighting, as a share of a replacement player's season from here
+    ros_vr = ros_over_replacement(ctx, pid, start)
+    ros_scale = abs(repl) * ctx.weighted_team_games(start, ctx.fantasy_end())
+    ros_share = ros_vr / ros_scale if ros_scale > 0 else 0.0
+    # lenient: a HOLD when either his per-game value or his whole rest of
+    # season clears the bar (a riser whose blend still leans on a low
+    # projection holds) ...
+    if vpg > 0 and (vpg >= repl + margin * abs(repl) or ros_share >= margin):
         verdict = "HOLD"
     elif vpg < repl - ctx.icfg.get("drop_margin", 0.0) * abs(repl):
         verdict = "DROP CANDIDATE"
     else:
+        verdict = "BORDERLINE"
+    # ... but not when the rest of his season is worth less than a free
+    # agent's (schedule, playoff games): that's a real slip -- as long as
+    # enough season is left that one light week can't decide it
+    if verdict == "HOLD" and ros_vr < 0 and ctx.avg_team_games(
+            start, ctx.fantasy_end()) >= ctx.icfg.get("ros_min_games", 20):
         verdict = "BORDERLINE"
     # cold shooting / saving: his numbers should come back, so not a drop
     lk = ctx.luck.get(pid)
@@ -539,7 +553,7 @@ def hold_check(ctx: Context, pid: int, start: str, days: int) -> dict:
         "window_vs_replacement": win["value"] - repl * avg_win,
         "ros_games": len(ros["games"]), "avg_ros_games": avg_ros,
         # weighted (playoff games count extra), to the fantasy end
-        "ros_vs_replacement": ros_over_replacement(ctx, pid, start),
+        "ros_vs_replacement": ros_vr, "ros_share": ros_share,
         # what ros_vs_replacement actually counts: games x game_weight
         "ros_weighted_games": sum(ctx.game_weight(g["date"]) for g in ros["games"]),
         "avg_ros_weighted_games": ctx.weighted_team_games(start, ctx.fantasy_end()),

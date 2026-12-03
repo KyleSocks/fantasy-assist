@@ -29,18 +29,22 @@ def get_league(start: DateStr = None, days: Days = 21,
                league: LeagueName = None) -> dict:
     """Every team's lineup strength by position + your 1-for-1 trades.
     Needs league_rosters.json (written by Refresh data)."""
-    from src.inseason.teams import analyze
+    from src.inseason.teams import Market, analyze
 
     ctx = ins._ctx(league)
     path = ins._dir(ctx) / ins.LEAGUE_FILE
     if not path.exists():
         raise HTTPException(400, "no league rosters yet: press Refresh data")
     data = json.loads(path.read_text(encoding="utf-8"))
+    mpath = ins._dir(ctx) / ins.MARKET_FILE
     s = ins._day(start)
-    key = (ctx.league.name, s, days, os.path.getmtime(path), ins._gen(ctx))
+    key = (ctx.league.name, s, days, os.path.getmtime(path), ins._gen(ctx),
+           os.path.getmtime(mpath) if mpath.exists() else 0)
     if key not in _LEAGUE_CACHE:
         _LEAGUE_CACHE.clear()
-        out = analyze(ctx, data, int(data["my_team_id"]), s, days)
+        mdata = json.loads(mpath.read_text(encoding="utf-8")) if mpath.exists() else None
+        market = Market(ctx, mdata["players"]) if mdata else None
+        out = analyze(ctx, data, int(data["my_team_id"]), s, days, market=market)
         out.update(fetched=data.get("fetched"), as_of=ctx.as_of,
                    unit="fpts" if ctx.scorer.points else "z")
         _LEAGUE_CACHE[key] = out

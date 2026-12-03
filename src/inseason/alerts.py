@@ -3,7 +3,9 @@
   injury     a Yahoo injury tag appears, changes or clears on your player
   ir         your player moved to / off an IR slot
   role       your player promoted or demoted (line or PP unit)
-  pp1        a free agent just moved up to PP1 (worth a look)
+  pp1        a free agent just moved up to PP1 and already near the
+             free-agent bar (per game >= replacement x ``pp1_bar``, 0.9 in
+             ``alerts:``) -- the rest are noise
   b2b        your goalie's team plays the second night of a back-to-back
              tomorrow: he's likely to sit
 
@@ -60,10 +62,15 @@ def make(old: dict | None, new: dict, ctx, my_pids: dict[str, int],
             add("role", f"role:{pid}:{r.get('date')}:{now}",
                 f"{ln.name} {'promoted' if r['change'] == 'up' else 'demoted'} to {now}"
                 f" (last game {r.get('date')})", pid)
+    from src.valuation.valuation import value_group
+    pp1_bar = float((ctx.icfg.get("alerts") or {}).get("pp1_bar", 0.9))
     for pid in fa_pids:
         r = ctx.roles.get(pid) or {}
         if r.get("change") == "up" and r.get("pp") == "PP1" and r.get("usual_pp") != "PP1":
             ln = ctx.lines[pid]
+            repl = ctx.scorer.replacement[value_group(ln.position)]
+            if ctx.scorer.per_game.get(pid, 0.0) < repl * pp1_bar:
+                continue
             add("pp1", f"pp1:{pid}:{r.get('date')}",
                 f"Free agent {ln.name} ({ln.team}) moved up to PP1", pid)
     tomorrow = (today + datetime.timedelta(days=1)).isoformat()

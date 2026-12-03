@@ -200,7 +200,10 @@ def get_streams(date: DateStr = None, league: LeagueName = None,
                 top: Annotated[int, Query(ge=1, le=MAX_TOP)] = 25,
                 all: bool = False) -> dict:
     ctx = _ctx(league)
-    d = _day(date)
+    # no date: the next night you can still set a lineup for (tonight's
+    # streams are useless once its games have started)
+    from src.inseason.roster import lineup_day
+    d = _day(date) if date else lineup_day(int(ctx.icfg.get("tonight_cutoff_hour", 19)))
     rows = streams(ctx, d, top, group, likely_available=not all,
                    taken=None if all else _league_taken(ctx),
                    unavailable=frozenset() if all else _unavailable_on(ctx, d))

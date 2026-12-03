@@ -292,3 +292,13 @@ def test_screen_keeps_rw_for_rw_only_open_nights():
     cands = {**{i: {"C", "LW"} for i in range(70)}, 500: {"RW"}, 99: {"C"}}
     kept = screen_candidates(cands, games, dates, hold=99, max_candidates=60)
     assert 500 in kept
+
+
+def test_nicknames_and_initials_match_on_team_and_surname(ctx):  # noqa: F811
+    """Yahoo "Will Borgen" vs NHL "William Borgen", and Yahoo's "M.
+    Brandsegg-Nygård" for long names: same team + surname + first initial
+    is the same player. Another initial, or another team, is not."""
+    for name in ("A. Ovechkin", "Alexander Ovechkin", "alex  ovechkin"):
+        assert set(parse_list(ctx, f"{name} | AAA | LW\n").active) == {1}, name
+    assert parse_list(ctx, "Bob Ovechkin | AAA | LW\n").missing == ["Bob Ovechkin"]
+    assert parse_list(ctx, "A. Ovechkin | CCC | LW\n").missing == ["A. Ovechkin"]

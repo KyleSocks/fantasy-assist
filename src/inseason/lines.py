@@ -20,7 +20,8 @@ Two sources, both refreshed by the in-season ingest:
 
 load_roles() turns those into one dict per player: his line and PP unit
 in his latest game, what they usually were before it, and his recent vs
-prior ice time. "Promoted" means a better line or PP unit than usual.
+prior ice time. "Promoted" means a better line or PP unit than usual, in
+each of his last two games (one game's shuffle isn't a change).
 """
 from __future__ import annotations
 
@@ -178,7 +179,7 @@ def game_units(shifts: list[dict], positions: dict[int, str]) -> dict[int, dict]
         f_lines = [g for g in lines if g and positions.get(g[0], "C") != "D"]
         d_pairs = [g for g in lines if g and positions.get(g[0]) == "D"]
         for prefix, groups in (("F", f_lines), ("D", d_pairs)):
-            groups.sort(key=lambda g: -sum(es[p] for p in g))
+            groups.sort(key=lambda g: -sum(sorted((es[p] for p in g), reverse=True)[:2]))  # top two: one early exit (Bratt Dec 1) mustn't sink a line
             for i, g in enumerate(groups):
                 for p in g:
                     out[p]["line"] = f"{prefix}{i + 1}"
@@ -344,8 +345,14 @@ def load_roles(conn: sqlite3.Connection, as_of: str | None = None) -> dict[int, 
         r["es_share"] = sum(g[3] or 0 for g in gl) / tes if tes else None
         r["pp_share"] = sum(g[4] or 0 for g in gl) / tpp if tpp else None
         r["team"] = last[7]
-        if before:
-            r["change"] = _change(last[1], usual_line, last[2], usual_pp)
+        # a promotion / demotion has to hold for two straight games: one
+        # game's shuffle (a blowout, an injury mid-game, a penalty-killing
+        # night that ranks a top centre's line last) isn't a new role
+        if len(gl) >= 3 and gl[1][1] == last[1] and gl[1][2] == last[2]:
+            older = gl[2:]
+            r["usual_line"] = _usual([g[1] for g in older if g[1]])
+            r["usual_pp"] = _usual([g[2] for g in older])
+            r["change"] = _change(last[1], r["usual_line"], last[2], r["usual_pp"])
         out[pid] = r
     for pid, window, gp, t, ev, pp in toi:
         r = out.setdefault(pid, {"line": None, "pp": None, "mates": [], "games": 0,

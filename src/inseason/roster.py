@@ -47,6 +47,27 @@ def _family(position: str) -> str:
     return {"D": "D", "G": "G"}.get(position, "F")
 
 
+def _loose_match(ctx: Context, name: str, team: str, fam: str | None) -> list:
+    """Yahoo and the NHL disagree on first names: nicknames ("Will" /
+    "William" Borgen, "Jake" / "Jacob" Middleton, "Freddy" / "Frederick"
+    Gaudreau) and Yahoo's initials for long names ("M. Brandsegg-Nygård").
+    Same team, same surname, same first initial (and position family) --
+    and only if that leaves exactly one player."""
+    from .evaluate import _fold
+    first, _, last = _fold(name).replace(".", " ").strip().partition(" ")
+    last = " ".join(last.split())
+    if not first or not last:
+        return []
+    hits = []
+    for ln in ctx.lines.values():
+        if ln.team != team or (fam and _family(ln.position) != fam):
+            continue
+        f2, _, l2 = _fold(ln.name).partition(" ")
+        if " ".join(l2.split()) == last and f2[:1] == first[:1]:
+            hits.append(ln)
+    return hits if len(hits) == 1 else []
+
+
 def _match(ctx: Context, parts: list[str]):
     hits = find_players(ctx, parts[0])
     team = parts[1] if len(parts) > 1 and parts[1] else None
@@ -59,6 +80,8 @@ def _match(ctx: Context, parts: list[str]):
         # same name, same team (two Elias Petterssons on VAN): match the
         # position family -- D vs G vs forward
         hits = [h for h in hits if _family(h.position) == fam] or hits
+    if not hits and team:
+        hits = _loose_match(ctx, parts[0], team, fam)
     if not hits:
         return None
     h = hits[0]
@@ -162,6 +185,16 @@ def drop_protection(ctx: Context, pid: int, start: str) -> str | None:
         return None
     return (f"{ln.name} is a hold ({h['form']['team_game']:.2f}/gm vs "
             f"{repl:.2f} replacement): not dropped for streamers")
+
+
+def lineup_day(cutoff_hour: int = 19, now: datetime.datetime | None = None) -> str:
+    """The first day whose lineups are still open: today until the first
+    puck drop (``cutoff_hour``, local -- the container runs on
+    America/New_York), tomorrow after it. The schedule has no start times,
+    so this is a clock rule; weekend matinees start earlier."""
+    now = now or datetime.datetime.now()
+    day = now.date() if now.hour < cutoff_hour else now.date() + datetime.timedelta(days=1)
+    return day.isoformat()
 
 
 def dates_from(start: str, days: int) -> list[str]:

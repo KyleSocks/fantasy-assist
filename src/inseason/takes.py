@@ -14,7 +14,10 @@ out counts less):
   buy_low      on another team in your league, model above market by
                ``gap`` or more, and worth starting (model >= bar x
                ``start_bar``); edge = (model - market) x his team's games
-               left, i.e. how much more he's worth than his price
+               left, i.e. how much more he's worth than his price. Only
+               when something is holding his price down (a bad-news
+               reason) and he isn't hot right now: a hot, cheap player is
+               a trade target, not a buy-low
   sell_high    yours, market above model by ``gap`` or more
   trade_target on another team, hot over the last 14 days (``heat``,
                4+ games) or just promoted, and worth starting
@@ -49,6 +52,7 @@ DEFAULTS = {
     "missed_games": 3,
     "minutes": 0.08,      # ice time from here vs season worth a mention
     "breakout_bar": 0.90,  # breakouts: model >= bar x this
+    "breakout_min_gp": 10,  # fewer games played = a small sample, not a breakout
     "top": 8,
 }
 
@@ -181,9 +185,16 @@ def build(ctx: Context, *, owners: dict[int, int], team_names: dict[int, str],
 
     # ── buy low / sell high: we and the crowd disagree ─────────────────
     buy, sell = [], []
+    def hot(x):
+        return any(r["kind"] == "recent" and r["sign"] > 0 for r in x["reasons"])
+
+    def why_low(x):
+        return any(r["sign"] < 0 for r in x["reasons"])
+
     for p in others:
         x = row(p)
-        if x["model"] >= x["bar"] * cfg["start_bar"] and gap_ok(x["model"], x["market"]):
+        if (x["model"] >= x["bar"] * cfg["start_bar"] and gap_ok(x["model"], x["market"])
+                and why_low(x) and not hot(x)):
             x["edge"] = (x["model"] - x["market"]) * x["games_left"]
             low, plus = _why(x["reasons"], -1), _why(x["reasons"], 1)
             x["take"] = (f"Buy low from {x['owner'].rstrip('.')}. Your model has him at {x['model']:.2f} per team game, "
@@ -290,6 +301,11 @@ def build(ctx: Context, *, owners: dict[int, int], team_names: dict[int, str],
         x = row(p)
         ups = [r for r in x["reasons"] if r["kind"] in ("minutes", "role", "recent") and r["sign"] > 0]
         if not ups or x["model"] < x["bar"] * cfg["breakout_bar"]:
+            continue
+        # cooling off over the last 14 days, or too few games to call it
+        # (back from injury): not a breakout, whatever his role says
+        if any(r["kind"] == "recent" and r["sign"] < 0 for r in x["reasons"]) \
+                or (ctx.lines[p].gp or 0) < cfg["breakout_min_gp"]:
             continue
         seen = observed_pg(ctx, p)
         if seen is None:

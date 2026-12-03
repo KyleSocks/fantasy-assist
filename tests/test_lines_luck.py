@@ -81,14 +81,17 @@ def _db():
 
 
 def test_load_roles_change_and_toi():
-    """Player 7: F3 / no PP in the four games before, F2 / PP1 in the
-    latest -> promoted. Player 8: PP1 before, PP2 now -> down. TOI windows:
-    recent 3 GP, 300 s PP = 100 s/game; prior 9 GP, 450 s = 50 s/game."""
+    """Player 7: F3 / no PP in the three games before, F2 / PP1 in the
+    latest two -> promoted. Player 8: PP1 before, PP2 in the last two ->
+    down. TOI windows: recent 3 GP, 300 s PP = 100 s/game; prior 9 GP,
+    450 s = 50 s/game."""
     conn = _db()
     rows = []
-    for i, d in enumerate(["2026-11-10", "2026-11-11", "2026-11-12", "2026-11-13"]):
+    for i, d in enumerate(["2026-11-10", "2026-11-11", "2026-11-12"]):
         rows += [(i, d, "T", 7, "F3", None, 600, 0, "[]"),
                  (i, d, "T", 8, "F1", "PP1", 800, 200, "[]")]
+    rows += [(3, "2026-11-13", "T", 7, "F2", "PP1", 700, 150, "[]"),
+             (3, "2026-11-13", "T", 8, "F1", "PP2", 800, 60, "[]")]
     rows += [(9, "2026-11-15", "T", 7, "F2", "PP1", 700, 150, json.dumps([8, 9])),
              (9, "2026-11-15", "T", 8, "F1", "PP2", 800, 60, "[]")]
     conn.executemany("INSERT INTO game_deployment VALUES (?,?,?,?,?,?,?,?,?)", rows)
@@ -174,3 +177,15 @@ def test_goalie_luck_hand_worked():
     assert r["expected"] == pytest.approx(38.0) and r["luck"] == pytest.approx(18.0)
     assert r["status"] == "hot"
     assert luck.describe(r) == "saving hot: .950 vs .905 usual"
+
+
+def test_one_game_shuffle_is_not_a_role_change():
+    """Four games on F1 / PP1, then one game on F4 (the Hischier case): the
+    label shows his last game, but it isn't a demotion until it holds."""
+    conn = _db()
+    rows = [(i, d, "T", 7, "F1", "PP1", 900, 200, "[]")
+            for i, d in enumerate(["2026-11-10", "2026-11-11", "2026-11-12", "2026-11-13"])]
+    rows.append((9, "2026-11-15", "T", 7, "F4", "PP1", 500, 200, "[]"))
+    conn.executemany("INSERT INTO game_deployment VALUES (?,?,?,?,?,?,?,?,?)", rows)
+    r = lines.load_roles(conn)[7]
+    assert r["line"] == "F4" and r["change"] is None

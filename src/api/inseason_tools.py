@@ -46,9 +46,10 @@ def get_build(start: DateStr = None, days: Annotated[int, Query(ge=3, le=60)] = 
     path = ins._dir(ctx) / ins.LEAGUE_FILE
     fa_path = ins._dir(ctx) / ins.FA_FILE
     s = ins._day(start)
+    mpath = ins._dir(ctx) / ins.MARKET_FILE
     key = (ctx.league.name, str(ins._dir(ctx)), s, days, team, ins._gen(ctx),
            *(os.path.getmtime(p) if p.exists() else 0
-             for p in (path, fa_path, ins._dir(ctx) / ins.ROSTER_FILE)))
+             for p in (path, fa_path, ins._dir(ctx) / ins.ROSTER_FILE, mpath)))
     if key in _BUILD_CACHE:
         return _BUILD_CACHE[key]
     data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
@@ -59,7 +60,10 @@ def get_build(start: DateStr = None, days: Annotated[int, Query(ge=3, le=60)] = 
         if not mine:
             raise HTTPException(400, "no roster: press Refresh data")
     try:
-        out = build_report(ctx, data, team, s, days, my_roster=mine, fas=fas)
+        from src.inseason.teams import Market
+        mdata = json.loads(mpath.read_text(encoding="utf-8")) if mpath.exists() else None
+        market = Market(ctx, mdata["players"]) if mdata else None
+        out = build_report(ctx, data, team, s, days, my_roster=mine, fas=fas, market=market)
     except KeyError:
         raise HTTPException(404, f"no team {team} in this league's rosters")
     out.update(as_of=ctx.as_of, unit="fpts" if ctx.scorer.points else "z")

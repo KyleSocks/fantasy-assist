@@ -112,7 +112,10 @@ def test_trade_target_waiver_add_stash(monkeypatch):
         "best healthy free agents.")
 
 
-def test_buy_low_is_not_repeated_as_trade_target(monkeypatch):
+def test_hot_and_cheap_is_a_trade_target_not_a_buy_low(monkeypatch):
+    """Model 3.0 vs market 2.0, and 5.0 a game over the last 14 days: his
+    price isn't low for a bad reason, he's hot -- a trade target that's
+    still priced below the model (the Laferriere case)."""
     lines = {1: L(1, "Abe")}
     ctx = Ctx(lines, {1: 3.0})
     monkeypatch.setattr(takes, "recent", lambda c, p, days=14:
@@ -120,8 +123,23 @@ def test_buy_low_is_not_repeated_as_trade_target(monkeypatch):
     out = takes.build(ctx, owners={1: 2}, team_names={2: "Others"}, my_team=1, fas=set(),
                       injured_fas=set(), market=NS(per_game=lambda p: 2.0),
                       rostered=lambda p: None, start="2026-11-16")
-    assert [x["name"] for x in out["buy_low"]] == ["Abe"]
-    assert out["trade_targets"] == []
+    assert out["buy_low"] == []
+    assert [x["name"] for x in out["trade_targets"]] == ["Abe"]
+    assert "Still priced below your model" in out["trade_targets"][0]["take"]
+
+
+def test_buy_low_needs_a_reason_the_price_is_low(monkeypatch):
+    """Same gap, nothing hot or cold: no bad news holding his price down,
+    so not a buy-low. A cold stretch is that reason."""
+    ctx = Ctx({1: L(1, "Abe")}, {1: 3.0})
+    kw = dict(owners={1: 2}, team_names={2: "Others"}, my_team=1, fas=set(),
+              injured_fas=set(), market=NS(per_game=lambda p: 2.0),
+              rostered=lambda p: None, start="2026-11-16")
+    monkeypatch.setattr(takes, "recent", lambda c, p, days=14: None)
+    assert takes.build(ctx, **kw)["buy_low"] == []
+    monkeypatch.setattr(takes, "recent", lambda c, p, days=14:
+                        {"days": 14, "games": 5, "per_game": 1.5, "base": 3.0})
+    assert [x["name"] for x in takes.build(ctx, **kw)["buy_low"]] == ["Abe"]
 
 
 def test_onice_luck_is_a_reason(monkeypatch):
@@ -193,3 +211,24 @@ def test_breakout_watch(monkeypatch):
     assert ned["take"] == ("Breakout watch (free agent in your league): ice time from here 17:00 a game "
                            "vs 15:00 this season (PP 3:00 vs 1:00). The model has him at 2.40 a game "
                            "against 1.80 so far.")
+
+
+def test_no_breakout_when_cooling_off_or_small_sample(monkeypatch):
+    """Ned gets more minutes and the model is above his output, but he's
+    gone cold over the last 14 days (the Barkov / Tom Wilson case) -- or
+    has only 6 games (back from injury): neither is a breakout."""
+    more = {"exp_pp": 180, "exp_ev": 840, "season_pp": 60, "season_ev": 840}
+    ln = L(1, "Ned")
+    ln.extra["deploy"] = dict(more)
+    ctx = Ctx({1: ln}, {1: 2.4})
+    monkeypatch.setattr(takes, "observed_pg", lambda c, p: 1.8)
+    kw = dict(owners={}, team_names={}, my_team=1, fas={1}, injured_fas=set(),
+              market=NS(per_game=lambda p: 2.0), rostered=lambda p: None, start="2026-11-16")
+    monkeypatch.setattr(takes, "recent", lambda c, p, days=14:
+                        {"days": 14, "games": 5, "per_game": 1.0, "base": 2.4})
+    assert takes.build(ctx, **kw)["breakouts"] == []
+    monkeypatch.setattr(takes, "recent", lambda c, p, days=14: None)
+    ln.gp = 6
+    assert takes.build(ctx, **kw)["breakouts"] == []
+    ln.gp = 20
+    assert [x["name"] for x in takes.build(ctx, **kw)["breakouts"]] == ["Ned"]

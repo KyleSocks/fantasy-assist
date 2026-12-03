@@ -234,7 +234,7 @@ def team_report(sim: _Sim, roster: dict[int, set[str]]) -> dict:
 
 
 def analyze(ctx: Context, league: dict, my_team_id: int, start: str,
-            days: int = 21, max_trades: int = 150) -> dict:
+            days: int = 21, max_trades: int = 150, market: Market | None = None) -> dict:
     """``league``: {"teams": {id: {"name", "players": [...]}}} as stored by
     the refresh. Returns team reports (with position strength vs league
     average) and 1-for-1 trades for ``my_team_id``."""
@@ -271,14 +271,32 @@ def analyze(ctx: Context, league: dict, my_team_id: int, start: str,
             "vs_avg": {s: rep["by_slot"][s] - avg[s] for s in SLOT_ORDER},
             "players": players})
     return {"dates": dates, "slots": slots, "league_avg": avg, "teams": teams,
-            "trades": find_trades(sim, rosters, reports, my_team_id, max_trades),
+            "trades": find_trades(sim, rosters, reports, my_team_id, max_trades,
+                                  market=market),
             "unmatched": unmatched}
 
 
+def market_check(ctx: Context, market: Market | None, give: int, get: int) -> dict:
+    """How the other manager sees a 1-for-1: what he gives (``get``) vs what
+    he receives (``give``), per game, by the market (Yahoo % rostered, Fan
+    Pts, pre-season rank; season-to-date without market.json). A deal that
+    helps his lineup on paper but hands over a much bigger name isn't one
+    he'll take: ``realistic`` when ``get`` is worth no more than
+    ``trade_realistic_tilt`` (10%) above ``give`` in his eyes."""
+    mkt = market.per_game if market else (lambda p: market_per_game(ctx, p))
+    mg, mr = mkt(give), mkt(get)
+    tilt = (mr - mg) / max(abs(mg), 1e-9)
+    return {"market_give": mg, "market_get": mr, "market_tilt": tilt,
+            "realistic": tilt <= float(ctx.icfg.get("trade_realistic_tilt", 0.10))}
+
+
 def find_trades(sim: _Sim, rosters: dict[int, dict[int, set[str]]],
-                reports: dict[int, dict], me: int, limit: int = 40) -> list[dict]:
+                reports: dict[int, dict], me: int, limit: int = 40,
+                market: Market | None = None) -> list[dict]:
     """1-for-1 swaps that raise your window lineup total, best first:
-    mutual (both gain) ranked by the smaller gain, then the rest."""
+    realistic and mutual (both gain, and the market doesn't see you taking
+    a bigger name -- market_check) ranked by the smaller gain, then mutual,
+    then the rest."""
     ctx = sim.ctx
     mine = rosters[me]
     out = []
@@ -309,8 +327,9 @@ def find_trades(sim: _Sim, rosters: dict[int, dict[int, set[str]]],
                     # give up (-); window gains can come from schedule alone
                     "pg_delta": (ctx.scorer.per_game[get]
                                  - ctx.scorer.per_game[give]),
-                    "mutual": d_them > 0.05})
-    out.sort(key=lambda t: (not t["mutual"],
+                    "mutual": d_them > 0.05,
+                    **market_check(ctx, market, give, get)})
+    out.sort(key=lambda t: (not (t["mutual"] and t["realistic"]), not t["mutual"],
                             -(min(t["my_gain"], t["their_gain"]) if t["mutual"]
                               else t["my_gain"])))
     return out[:limit]

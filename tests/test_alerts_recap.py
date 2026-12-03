@@ -2,6 +2,7 @@
 endpoint."""
 import datetime
 import json
+from types import SimpleNamespace
 
 from src.inseason import alerts
 from src.inseason.model import Line
@@ -19,6 +20,8 @@ class _Ctx:
                       7: {"change": "up", "pp": "PP1", "usual_pp": "PP2", "date": "2026-11-19"}}
         self.icfg = {"goalie_b2b_starter_factor": 0.5}
         self._g = ["2026-11-21", "2026-11-22"]
+        # Free Guy 2.0 a game vs a 2.0 forward bar: worth the PP1 alert
+        self.scorer = SimpleNamespace(per_game={7: 2.0}, replacement={"F": 2.0, "D": 1.5, "G": 2.0})
 
     def team_games(self, team, a, b):
         return [(d, "X") for d in self._g if a <= d <= b] if team == "AAA" else []
@@ -94,3 +97,13 @@ def test_recap_endpoint(world, monkeypatch):  # noqa: F811
     for k in ("top_week", "heating_up", "cooling_off", "role_changes", "luck", "bandwagon"):
         assert isinstance(d[k], list)
     json.dumps(d)
+
+
+def test_pp1_alert_only_for_free_agents_near_the_bar():
+    """66 of 123 alerts were "free agent moved up to PP1", mostly players
+    no one would add. Below 90% of the bar: no alert."""
+    ctx = _Ctx()
+    ctx.scorer.per_game[7] = 1.5
+    new = snap("2026-11-20T10:00", [])
+    a = alerts.make(None, new, ctx, {}, {7}, datetime.date(2026, 11, 20))
+    assert [x for x in a if x["kind"] == "pp1"] == []

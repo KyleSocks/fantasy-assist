@@ -89,7 +89,7 @@ def test_build_endpoint(db, tmp_path, monkeypatch):  # noqa: F811
     assert all(f["drop"] is None or f["drop"]["name"] != "Dee Man" for f in fixes)
     ctx = api._ctx("t")
     roster, out = trade_roster(ctx, LEAGUE["teams"]["1"]["players"], "2026-11-01")
-    sim = _Sim(ctx, dates_from("2026-11-01", 4), league_slots(ctx), out_until=out)
+    sim = _Sim(ctx, r["dates"], league_slots(ctx), out_until=out)
     for f in fixes:
         after = {p: e for p, e in roster.items() if not f["drop"] or p != f["drop"]["id"]}
         after[f["add"]["id"]] = set(f["add"]["elig"])
@@ -100,3 +100,52 @@ def test_build_endpoint(db, tmp_path, monkeypatch):  # noqa: F811
     o = c.get("/api/inseason/build?league=t&start=2026-11-01&days=4&team=2").json()
     assert not o["team"]["mine"] and o["free_agent_fixes"] == [] and o["trade_fixes"] == []
     assert c.get("/api/inseason/build?league=t&team=9").status_code == 404
+
+
+def test_wings_pooled_and_bench_counted_once():
+    """Two LW/RW wingers, one LW + one RW seat, plus a C/LW who only plays
+    D1 when both wingers do. The optimiser's LW-first fill used to leave RW
+    'empty' and LW full; pooled, the wing seats are judged together. The
+    C/LW's benched game counts once: half at C, half at the wings."""
+    sim = FakeSim({1: {D1: 3.0}, 2: {D1: 2.0, D2: 2.0}, 3: {D1: 1.0}},
+                  {"LW": 1, "RW": 1, "C": 0})
+    c = composition(sim, {1: {"LW", "RW"}, 2: {"LW", "RW"}, 3: {"C", "LW"}})
+    assert "LW" not in c["positions"] and "RW" not in c["positions"]
+    W = c["positions"]["W"]
+    assert (W["label"], W["seats"], W["empty"], W["empty_rate"]) == ("LW/RW", 2, 1, 0.25)
+    assert W["benched"] == 0.5 and c["positions"]["C"]["benched"] == 0.5
+    assert W["bench_value"] == 0.5
+
+
+def test_empty_seat_only_counts_when_a_free_agent_could_fill_it():
+    """One D seat; my D plays D1 only. D2's empty seat counts only if a free
+    agent D plays D2 -- otherwise it's the schedule, not the roster."""
+    sim = FakeSim({1: {D1: 1.0}}, {"D": 1})
+    none = composition(sim, {1: {"D"}}, fixable={"D": set()})["positions"]["D"]
+    some = composition(sim, {1: {"D"}}, fixable={"D": {D2}})["positions"]["D"]
+    assert (none["empty"], none["empty_fixable"], none["fixable_rate"]) == (1, 0, 0.0)
+    assert (some["empty_fixable"], some["fixable_rate"]) == (1, 1.0)
+
+
+def test_lineup_day():
+    import datetime
+
+    from src.inseason.roster import lineup_day
+    at = lambda h: datetime.datetime(2026, 12, 2, h, 30)  # noqa: E731
+    assert lineup_day(19, at(18)) == "2026-12-02"
+    assert lineup_day(19, at(22)) == "2026-12-03"
+
+
+def test_build_window_skips_tonight_and_has_a_floor(db, tmp_path, monkeypatch):  # noqa: F811
+    import datetime
+
+    from src.inseason import build
+    from tests.test_inseason_teams import LEAGUE
+    tomorrow = (datetime.date.today() + datetime.timedelta(days=1)).isoformat()
+    monkeypatch.setattr(build, "lineup_day", lambda cutoff=19: tomorrow)  # after puck drop
+    c = _client(db, tmp_path, monkeypatch)
+    (tmp_path / "league_rosters.json").write_text(json.dumps(dict(LEAGUE, my_team_id=1)))
+    today = datetime.date.today()
+    r = c.get(f"/api/inseason/build?league=t&start={today}&days=5").json()
+    assert r["dates"][0] == (today + datetime.timedelta(days=1)).isoformat()
+    assert len(r["dates"]) == 14

@@ -346,10 +346,11 @@ def fetch_market(league_id: int, client: httpx.Client | None = None) -> list[dic
 # names the week's days ("Mon 11/16" ... "Sun 11/22"); the rest of it is
 # drawn by script, so only the dates are read from it.
 
-_MATCHUP_LI = re.compile(r'<li\b[^>]*data-target="[^"]*matchup\?week=(\d+)&amp;mid1=(\d+)&amp;mid2=(\d+)"'
-                         r'.*?</li>', re.S)
-_SCORE = re.compile(r'<div class="Fz-lg[^"]*">\s*(-?[\d.]+)\s*</div>\s*'
-                    r'<div class="F-shade Italic[^"]*">\s*(-?[\d.]+)\s*</div>')
+# Yahoo writes these with either quote style and & or &amp; (Dec 2026)
+_MATCHUP_LI = re.compile(r'<li\b[^>]*data-target=["\'][^"\']*matchup\?week=(\d+)&(?:amp;)?'
+                         r'mid1=(\d+)&(?:amp;)?mid2=(\d+)["\'].*?</li>', re.S)
+_SCORE = re.compile(r'<div class=["\']Fz-lg[^"\']*["\']>\s*(-?[\d.]+)\s*</div>\s*'
+                    r'<div class=["\']F-shade Italic[^"\']*["\']>\s*(-?[\d.]+)\s*</div>')
 _DAY = re.compile(r'\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (\d{1,2})/(\d{1,2})\b')
 
 

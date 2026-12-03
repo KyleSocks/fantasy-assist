@@ -271,6 +271,7 @@
     const tags = (f) => [...f.fills.map((x) => `fills ${x}`), ...f.frees.map((x) => `frees ${x}`)].join(", ");
     $("build-out").innerHTML = `
       <p class="${s.thin.length || s.crowded.length ? "" : "muted"}"><b>${esc(s.text)}</b></p>
+      <p class="muted">${md(r.dates[0])} – ${md(r.dates[days - 1])} (${days} days; the build always looks at least ${r.min_days} days ahead, from tomorrow). Brackets: league average.</p>
       <div class="scroll"><table id="build-table"></table></div>
       ${mine ? `
         <h4>Free agent fixes <span class="muted">(gain over the next ${days} days)</span></h4>
@@ -290,16 +291,16 @@
             : "Nothing to fix by trade: the build is balanced."}</li>`}</ul>` : ""}` : ""}
       ${r.league.length ? `<h4>Across the league</h4><div class="scroll"><table id="build-league"></table></div>` : ""}`;
     table($("build-table"), [
-      { key: "pos", label: "Pos", left: true, fmt: (x) => `<b>${x.pos}</b>` },
+      { key: "pos", label: "Pos", left: true, fmt: (x) => `<b>${esc(x.label || x.pos)}</b>` },
       { key: "seats", label: "Seats" },
-      { key: "rostered", label: "Players", title: "eligible there and not out the whole window (only there)",
-        fmt: (x) => `${x.rostered} <span class="muted">(${x.only})</span>${x.injured ? ` <span class="muted">+${x.injured} hurt</span>` : ""}` },
+      { key: "rostered", label: "Players", title: "eligible there and not out the whole window; how many are eligible only there",
+        fmt: (x) => `${x.rostered} <span class="muted">· ${x.only} only</span>${x.injured ? ` <span class="muted">+${x.injured} hurt</span>` : ""}` },
       { key: "per_seat", label: "Per seat", title: "players per seat (multi-position players split); league average in brackets",
         fmt: (x) => `${num(x.per_seat, 2)}${x.league_per_seat != null ? ` <span class="muted">(${num(x.league_per_seat, 2)})</span>` : ""}` },
-      { key: "empty_rate", label: "Empty", title: `share of seat-nights nobody filled over ${days} days; league average in brackets`,
-        fmt: (x) => `${pctOf(x.empty_rate)}${x.league_empty_rate != null ? ` <span class="muted">(${pctOf(x.league_empty_rate)})</span>` : ""}` },
+      { key: "fixable_rate", label: "Empty", title: `share of seat-nights a free agent could have filled that sat empty, over ${days} days; league average in brackets`,
+        fmt: (x) => `${pctOf(x.fixable_rate)}${x.league_fixable_rate != null ? ` <span class="muted">(${pctOf(x.league_fixable_rate)})</span>` : ""}` },
       { key: "benched", label: "Benched", title: "games by players eligible there that sat; league average in brackets",
-        fmt: (x) => `${x.benched}${x.league_benched != null ? ` <span class="muted">(${num(x.league_benched, 1)})</span>` : ""}` },
+        fmt: (x) => `${num(x.benched, 1)}${x.league_benched != null ? ` <span class="muted">(${num(x.league_benched, 1)})</span>` : ""}` },
       { key: "verdict", label: "Verdict", left: true, fmt: (x) => verdictCell(x.verdict) },
     ], pos);
     if (r.league.length) {
@@ -520,7 +521,7 @@
     if (!leagueData) return;
     const rows = leagueData.trades.filter((x) =>
       (!$("tr-mutual").checked || x.mutual) && (!$("tr-pg").checked || x.pg_delta >= -0.1) &&
-      (!$("tr-fair").checked || x.pg_delta <= 0.5));
+      (!$("tr-fair").checked || (x.realistic ?? x.pg_delta <= 0.5)));
     const pl = (p) => `${esc(p.name)} <span class="muted">${esc(p.team)} ${esc(p.elig.join(","))} ${num(p.per_game)}</span>`;
     table($("trades-table"), [
       { key: "partner", label: "With", left: true, wide: true, sort: (x) => names[x.partner_id], fmt: (x) => `<b>${esc(names[x.partner_id])}</b>` },
@@ -531,6 +532,12 @@
       { key: "my_gain", label: "Me", fmt: (x) => `<span class="${cls(x.my_gain)}">${signed(x.my_gain)}</span>` },
       { key: "their_gain", label: "Them", fmt: (x) => `<span class="${cls(x.their_gain)}">${signed(x.their_gain)}</span>` },
       { key: "pg_delta", label: "Per-game", fmt: (x) => `<span class="${cls(x.pg_delta)}">${signed(x.pg_delta, 2)}</span>` },
+      { key: "market_tilt", label: "Their view", left: true,
+        title: "how Yahoo managers (% rostered, Fan Pts, pre-season rank) value who they give vs who they get",
+        sort: (x) => x.market_tilt ?? 0,
+        fmt: (x) => x.market_tilt == null ? "" : x.realistic
+          ? `<span class="muted">fair${x.market_tilt < -0.1 ? ", they get the bigger name" : ""}</span>`
+          : `<span class="neg">they give ${Math.round(100 * x.market_tilt)}% more</span>` },
     ], rows, { page: 15, empty: "No trades pass these filters. Untick one to see more." });
   }
 
@@ -600,7 +607,10 @@
         (r.market != null ? `; market data for ${r.market} rostered players` : "");
       leagues().catch(() => {});
       await load();
-      const err = [...(r.ingest_notes || []), r.yahoo_error, r.market_error].filter(Boolean).join(". ");
+      // every optional pull reports its own *_error: show them all (matchups
+      // and standings used to fail without a word)
+      const err = [...(r.ingest_notes || []),
+        ...Object.keys(r).filter((k) => k.endsWith("_error")).map((k) => r[k])].filter(Boolean).join(". ");
       status(err ? `${msg}. ${err}` : msg, !!err);
     } catch (e) { status(`Refresh failed: ${e.message}`, true); }
     btn.disabled = false;
@@ -609,7 +619,10 @@
 
   // ── boot ─────────────────────────────────────────────────────────────
   $("start").value = today;
-  $("stream-date").value = today;
+  // after 7pm tonight's games are under way: stream for tomorrow
+  $("stream-date").value = new Date().getHours() >= 19
+    ? new Date(Date.now() + 86400000 - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)
+    : today;
   ["start", "days"].forEach((id) => $(id).addEventListener("change", () => {
     rosterPlayers = []; load();
   }));

@@ -462,3 +462,24 @@ def test_hold_check_reports_the_weighting_behind_ros(ctx):
     assert h["ros_vs_replacement"] == pytest.approx(
         ros_value(ctx, 1, dates[0]) - repl * h["avg_ros_weighted_games"])
     assert h["ros_vs_replacement"] == ros_over_replacement(ctx, 1, dates[0])
+
+
+def test_hold_verdict_weighs_rest_of_season(ctx, monkeypatch):
+    """Per game just under the HOLD margin (the Leonard case: a riser whose
+    blend leans on a low projection) but his rest of season clears it: HOLD.
+    Per game over the margin but the rest of the season below a free
+    agent's, with a full season left (the Chabot case): BORDERLINE."""
+    from src.inseason import evaluate
+    from src.valuation.valuation import value_group
+    repl = ctx.scorer.replacement[value_group(ctx.lines[1].position)]
+    monkeypatch.setattr(type(ctx), "weighted_team_games", lambda self, a, b: 50.0)
+    monkeypatch.setattr(type(ctx), "avg_team_games", lambda self, a, b: 50.0)
+    monkeypatch.setitem(ctx.scorer.per_game, 1, repl * 1.02)
+    monkeypatch.setattr(evaluate, "ros_over_replacement", lambda c, p, s: 0.15 * repl * 50)
+    assert hold_check(ctx, 1, "2026-11-01", 4)["verdict"] == "HOLD"
+    monkeypatch.setitem(ctx.scorer.per_game, 1, repl * 1.30)
+    monkeypatch.setattr(evaluate, "ros_over_replacement", lambda c, p, s: -3.6)
+    assert hold_check(ctx, 1, "2026-11-01", 4)["verdict"] == "BORDERLINE"
+    # a few weeks left: one light stretch can't turn a HOLD
+    monkeypatch.setattr(type(ctx), "avg_team_games", lambda self, a, b: 8.0)
+    assert hold_check(ctx, 1, "2026-11-01", 4)["verdict"] == "HOLD"
