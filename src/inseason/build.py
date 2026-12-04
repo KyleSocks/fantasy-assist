@@ -235,10 +235,12 @@ def _who(ctx, p: int, elig: set[str]) -> dict:
 def free_agent_fixes(ctx, sim: _Sim, roster: dict[int, set[str]],
                      fas: PlayerList, start: str, summary: dict,
                      out_until: dict[int, str], limit: int = 8,
-                     per_pos: int = 12, per_drop: int = 3) -> list[dict]:
+                     per_pos: int = 12, per_drop: int = 3,
+                     ir: set[int] | None = None) -> list[dict]:
     """Best drop/add swaps by window lineup gain. Adds: the top free agents
     (by per-game value) at your thin and stacked positions, plus the best
-    overall; drops: anyone not protected and not hurt.
+    overall; drops: anyone in an active / bench spot (``ir``: who's in an
+    IR spot) who isn't protected or hurt.
 
     A drop is for good, so a swap that wins the window but loses rest of
     season (add's ROS over replacement below the drop's) is left out.
@@ -255,11 +257,22 @@ def free_agent_fixes(ctx, sim: _Sim, roster: dict[int, set[str]],
     adds = set(top(n=per_pos))
     for pos in members(summary["thin"] + summary.get("stacked", [])):
         adds |= set(top(pos))
-    drops: list[int | None] = [p for p in roster if out_until.get(p, "") <= start
+    # dropping a player in an IR spot frees an IR spot, not one a healthy
+    # add can go into -- so only players in active / bench spots are drops
+    ir = set(ir or ())
+    drops: list[int | None] = [p for p in roster if p not in ir
+                               and out_until.get(p, "") <= start
                                and drop_protection(ctx, p, start) is None]
-    # an open roster spot (active + bench, IR doesn't count): add, no drop
+    # an open roster spot (active + bench, IR doesn't count): add, no drop.
+    # Without the IR-spot list, a hurt player is assumed to be in one.
     size = sum(n for k, n in ctx.league.roster_slots.items() if k not in ("IR", "IR+"))
-    if sum(1 for p in roster if out_until.get(p, "") <= start) < size:
+    # a player back from injury but still in an IR spot needs an active
+    # spot too (Yahoo blocks adds until he's activated)
+    in_spots = (sum(1 for p in roster if p not in ir or out_until.get(p, "") <= start) if ir
+                else sum(1 for p in roster if out_until.get(p, "") <= start))
+    if ir and in_spots > size:
+        return []                          # make room for him first: activate()
+    if in_spots < size:
         drops.append(None)
     ros_memo: dict[int, float] = {}
 
@@ -304,6 +317,27 @@ def free_agent_fixes(ctx, sim: _Sim, roster: dict[int, set[str]],
             per[k] = per.get(k, 0) + 1
             picked.append(f)
     return picked[:limit]
+
+
+def activate(ctx, sim: _Sim, roster: dict[int, set[str]], back: list[int],
+             out_until: dict[int, str], start: str, ir: set[int],
+             limit: int = 3) -> list[dict]:
+    """A player back from injury but still in an IR spot, with the roster
+    full: to activate him someone else goes -- or he does. The cheapest
+    drops by lineup loss over the window (he plays in every option but
+    his own drop), protected holds never."""
+    out = []
+    for b in back:
+        cands = [p for p in roster if p not in ir or p == b]
+        opts = []
+        for d in cands:
+            if d != b and (out_until.get(d, "") > start or drop_protection(ctx, d, start)):
+                continue
+            after = {p: e for p, e in roster.items() if p != d}
+            opts.append({"back": _who(ctx, b, roster[b]), "drop": _who(ctx, d, roster[d]),
+                         "loss": sim.total(roster) - sim.total(after)})
+        out += sorted(opts, key=lambda o: o["loss"])[:limit]
+    return out
 
 
 def trade_fixes(ctx, rosters: dict[int, dict[int, set[str]]], names: dict[int, str],
@@ -369,7 +403,8 @@ def trade_fixes(ctx, rosters: dict[int, dict[int, set[str]]], names: dict[int, s
 
 def build_report(ctx, league: dict | None, team: int | None, start: str,
                  days: int, my_roster: dict[int, set[str]] | None = None,
-                 fas: PlayerList | None = None, market=None) -> dict:
+                 fas: PlayerList | None = None, market=None,
+                 ir: set[int] | None = None) -> dict:
     """The build check for ``team`` (None = yours). ``league``: the stored
     league_rosters.json (None if not pulled: no league baseline, no trades;
     ``my_roster`` is used instead)."""
@@ -386,10 +421,15 @@ def build_report(ctx, league: dict | None, team: int | None, start: str,
     names: dict[int, str] = {}
     out_until: dict[int, str] = {}
     me = None
+    ir_slot: set[int] = set(ir or ())     # players sitting in an IR / IR+ spot
     if league:
+        from src.inseason.roster import parse_list
+        from src.inseason.teams import _roster_text
         me = int(league["my_team_id"])
         for tid, t in league["teams"].items():
             rosters[int(tid)], ou = trade_roster(ctx, t["players"], start)
+            if int(tid) == me:
+                ir_slot |= set(parse_list(ctx, _roster_text(t["players"])).inactive)
             out_until.update(ou)
             names[int(tid)] = t.get("name") or f"Team {tid}"
     else:
@@ -425,11 +465,17 @@ def build_report(ctx, league: dict | None, team: int | None, start: str,
                        "stacked": [LABEL[g] for g in s["stacked"]]}
                       for tid, s in sorted(summaries.items(), key=lambda kv: names[kv[0]].lower())]
            if league else [],
-           "free_agent_fixes": [], "trade_fixes": []}
+           "free_agent_fixes": [], "trade_fixes": [], "back_on_ir": [], "activate": []}
     if team == me:
         if fas is not None:
             out["free_agent_fixes"] = free_agent_fixes(
-                ctx, sim, rosters[me], fas, start, summaries[me], out_until)
+                ctx, sim, rosters[me], fas, start, summaries[me], out_until, ir=ir_slot)
+        # back from injury but still in an IR spot: Yahoo won't allow an add
+        # until he's activated, and activating him takes an active spot
+        back = [p for p in sorted(ir_slot) if p in rosters[me] and out_until.get(p, "") <= start]
+        out["back_on_ir"] = [_who(ctx, p, rosters[me][p]) for p in back]
+        if back and not out["free_agent_fixes"]:
+            out["activate"] = activate(ctx, sim, rosters[me], back, out_until, start, ir_slot)
         if league:
             out["trade_fixes"] = trade_fixes(ctx, rosters, names, summaries, me,
                                              start, out_until, market=market)

@@ -280,11 +280,19 @@
       <div class="scroll"><table id="build-table"></table></div>
       ${mine ? `
         <h4>Free agent fixes <span class="muted">(gain over the next ${days} days)</span></h4>
+        ${(r.back_on_ir || []).length ? `<p class="flag">${r.back_on_ir.map((p) => esc(p.name)).join(", ")}
+          ${r.back_on_ir.length > 1 ? "are" : "is"} back but still in an IR spot: Yahoo blocks adds until
+          ${r.back_on_ir.length > 1 ? "they're" : "he's"} activated, and that takes an active spot.
+          Dropping ${r.back_on_ir.length > 1 ? "one of them" : "him"} frees nothing for an add.</p>
+          ${(r.activate || []).length ? `<ul class="steps">${r.activate.map((o) => `<li>${o.drop.id === o.back.id
+            ? `Drop ${who(o.drop)} himself` : `Activate ${esc(o.back.name)}, drop ${who(o.drop)}`}
+            <b class="${o.loss > 0.05 ? "neg" : "muted"}">${o.loss > 0.05 ? "−" + num(o.loss, 1) : "no loss"}</b></li>`).join("")}</ul>` : ""}` : ""}
         <ul class="steps">${fa.length ? fa.map((f) => `<li>${f.drop ? `Drop ${who(f.drop)} →` : "Open spot:"} add <b>${who(f.add)}</b>
             <b class="pos">+${num(f.gain, 1)}</b>${tags(f) ? ` <span class="muted">${esc(tags(f))}</span>` : ""}
             ${f.drop ? ` <span class="muted" title="rest of season over replacement, add minus drop (a drop is for good)">ROS ${signed(f.ros_delta, 1)}</span>` : ""}
             ${f.waiver_until ? ` <span class="flag">W until ${md(f.waiver_until)}</span>` : ""}</li>`).join("")
-          : "<li>No free agent swap helps the lineup (holds aren't dropped).</li>"}</ul>
+          : `<li>${(r.back_on_ir || []).length ? "Activate first: adds open up once the roster is legal."
+            : "No free agent swap helps the lineup (holds aren't dropped)."}</li>`}</ul>
         ${r.league.length ? `
         <h4>Trade fixes <span class="muted">(rest of season through the playoffs, both teams)</span></h4>
         <ul class="steps">${tr.length ? tr.map((t) => `<li>Give ${who(t.give)} → get <b>${who(t.get)}</b>

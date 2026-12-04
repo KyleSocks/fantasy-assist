@@ -198,3 +198,41 @@ def test_free_agent_fixes_keep_rest_of_season_and_vary_the_drop(monkeypatch):
     assert all(drops.count(d) <= 2 for d in drops)
     assert out[0]["fills"] == ["C"] and out[0]["filled"] == {"C": 1}
     assert out[0]["ros_delta"] == 5.0
+
+
+def test_free_agent_fixes_never_drop_from_an_ir_spot(monkeypatch):
+    """Guhle (2) is back but still in an IR spot: dropping him frees an IR
+    spot, not one a healthy add can use. Only players in active / bench
+    spots are drops; with the roster full, no open-spot add either."""
+    from types import SimpleNamespace as NS
+
+    from src.inseason import build, evaluate
+    from src.inseason.build import free_agent_fixes
+    gv = {1: {D1: 3.0, D2: 3.0}, 2: {D2: 1.0}, 11: {D1: 2.0, D2: 2.0}}
+
+    class Sim(FakeSim):
+        def total(self, roster, nights=None):
+            return sum(self.night(roster, d)[0] for d in self.dates)
+    sim = Sim(gv, {"C": 1, "D": 1})
+    ctx = NS(lines={1: NS(name="Healthy", team="T"), 2: NS(name="Guhle", team="MTL"),
+                    11: NS(name="FA", team="T")},
+             scorer=NS(per_game={11: 4.0}), league=NS(roster_slots={"C": 1, "D": 1, "IR": 1}))
+    monkeypatch.setattr(build, "drop_protection", lambda c, p, s: None)
+    monkeypatch.setattr(evaluate, "ros_over_replacement", lambda c, p, s: {1: 9.0, 2: -5.0, 11: 0.0}[p])
+    fas = NS(active={11: {"D"}}, available_from={})
+    summ = {"thin": [], "crowded": [], "stacked": []}
+    roster = {1: {"C"}, 2: {"D"}}
+    # without the IR list Guhle (healthy, worst ROS) is the drop
+    assert [f["drop"]["name"] for f in free_agent_fixes(ctx, sim, roster, fas, D1, summ, {})] == ["Guhle"]
+    # he's in an IR spot: dropping him frees nothing for an add, and the one
+    # open active spot is his once he's activated -> no free-agent fixes
+    assert free_agent_fixes(ctx, sim, roster, fas, D1, summ, {}, ir={2}) == []
+    # ... a third active spot: the open spot takes the add, still no Guhle drop
+    ctx.league.roster_slots["Util"] = 1
+    out = free_agent_fixes(ctx, sim, roster, fas, D1, summ, {}, ir={2})
+    assert [f["drop"] for f in out] == [None]
+    # activating him with the roster full: the cheapest way to make room
+    from src.inseason.build import activate
+    opts = activate(ctx, sim, roster, [2], {}, D1, {2})
+    assert [o["drop"]["name"] for o in opts] == ["Guhle", "Healthy"]
+    assert opts[0]["loss"] == 1.0 and opts[1]["loss"] == 6.0
