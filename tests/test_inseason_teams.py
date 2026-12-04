@@ -354,7 +354,8 @@ def test_waiver_replacement_nth_best_free_agent(db):  # noqa: F811
 IR_LEAGUE = {"teams": {
     "1": {"name": "Mine", "players": [
         *LEAGUE["teams"]["1"]["players"][:3],
-        {"name": "Dee Two", "team": "CCC", "positions": ["D"], "inactive": True}]},
+        {"name": "Dee Two", "team": "CCC", "positions": ["D"], "inactive": True,
+         "injury": "IR"}]},
     "2": {"name": "Theirs", "players": [
         {"name": "Strong Center", "team": "BBB", "positions": ["C"], "inactive": True,
          "injury": "IR"},
@@ -472,3 +473,13 @@ def test_your_return_date_counts_for_an_active_listed_player(db):  # noqa: F811
         2: "2026-11-03", 7: "2026-11-04"}
     set_injury_return(7, "2026-10-01")
     assert 7 not in trade_roster(ctx, IR_LEAGUE["teams"]["2"]["players"], "2026-11-01")[1]
+
+
+def test_ir_spot_without_an_injury_tag_is_back(db):  # noqa: F811
+    """Yahoo drops the tag when a player is healthy but still sitting in an
+    IR spot (Carlsson, Dec 4). The old reading -- "IR" marker -> 3 weeks
+    from today, recomputed every day -- kept him out forever."""
+    from src.inseason.teams import trade_roster
+    ctx = _ir_ctx(db)
+    players = [{"name": "Dee Two", "team": "CCC", "positions": ["D"], "inactive": True}]
+    assert trade_roster(ctx, players, "2026-11-01")[1] == {5: "2026-11-01"}
