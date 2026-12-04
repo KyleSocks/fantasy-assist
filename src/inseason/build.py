@@ -159,8 +159,10 @@ def judge(comp: dict, league_avg: dict | None, icfg: dict) -> dict:
     thin_margin = icfg.get("build_thin_margin", 0.10)
     crowd_margin = icfg.get("build_crowd_margin", 0.25)   # benched games a night
     seat_margin = icfg.get("build_seat_margin", 0.5)      # extra players per seat
+    stack_bench = icfg.get("build_stack_bench", 1.0)      # benched games over the league's
+    stack_empty = icfg.get("build_stack_empty", 0.05)     # and empty rate over the league's
     nights = comp["nights"] or 1
-    thin, crowded = [], []
+    thin, crowded, stacked = [], [], []
     for p, r in comp["positions"].items():
         avg = (league_avg or {}).get(p)
         r["league_empty_rate"] = avg["empty_rate"] if avg else None
@@ -178,6 +180,12 @@ def judge(comp: dict, league_avg: dict | None, icfg: dict) -> dict:
               or (avg and r["seats"] and r["per_seat"] >= avg["per_seat"] + seat_margin)):
             r["verdict"] = "crowded"
             crowded.append(p)
+        elif (avg and r["benched"] >= avg["benched"] + stack_bench
+              and rate >= base_empty + stack_empty):
+            # benched AND empty more than the league: not too few or too
+            # many players, but ones whose teams play the same nights
+            r["verdict"] = "stacked"
+            stacked.append(p)
         else:
             r["verdict"] = "ok"
     lab = lambda ps: ", ".join(LABEL.get(p, p) for p in ps)  # noqa: E731
@@ -192,8 +200,30 @@ def judge(comp: dict, league_avg: dict | None, icfg: dict) -> dict:
                 "carries for those seats, and no hole elsewhere to show for it yet.")
     else:
         text = "Balanced: no position is clearly thin or crowded next to the league."
-    return {"thin": thin, "crowded": crowded, "text": text,
+    if stacked:
+        text += (f" Stacked at {lab(stacked)}: benched on some nights and empty on "
+                 "others -- players whose teams play the same nights.")
+    return {"thin": thin, "crowded": crowded, "stacked": stacked, "text": text,
             "malformed": bool(thin and crowded)}
+
+
+def same_nights(ctx, sim, roster: dict[int, set[str]], groups) -> dict[str, list[dict]]:
+    """For each group in ``groups``: pairs of your players there who play
+    together on most of their nights (same NHL team, or schedules that line
+    up), the cause of a stacked position."""
+    out = {}
+    for g in groups:
+        ps = [p for p, e in roster.items() if e & members([g])]
+        pairs = []
+        for i, a in enumerate(ps):
+            for b in ps[i + 1:]:
+                na, nb = set(sim.games(a)), set(sim.games(b))
+                if na and nb and len(na & nb) >= 0.7 * min(len(na), len(nb)):
+                    pairs.append({"players": [ctx.lines[a].name, ctx.lines[b].name],
+                                  "team": ctx.lines[a].team if ctx.lines[a].team == ctx.lines[b].team else None,
+                                  "shared": len(na & nb)})
+        out[g] = sorted(pairs, key=lambda x: -x["shared"])
+    return out
 
 
 def _who(ctx, p: int, elig: set[str]) -> dict:
@@ -205,25 +235,52 @@ def _who(ctx, p: int, elig: set[str]) -> dict:
 def free_agent_fixes(ctx, sim: _Sim, roster: dict[int, set[str]],
                      fas: PlayerList, start: str, summary: dict,
                      out_until: dict[int, str], limit: int = 8,
-                     per_pos: int = 12) -> list[dict]:
+                     per_pos: int = 12, per_drop: int = 3,
+                     ir: set[int] | None = None) -> list[dict]:
     """Best drop/add swaps by window lineup gain. Adds: the top free agents
-    (by per-game value) at your thin positions, plus the best overall;
-    drops: anyone not protected and not hurt."""
+    (by per-game value) at your thin and stacked positions, plus the best
+    overall; drops: anyone in an active / bench spot (``ir``: who's in an
+    IR spot) who isn't protected or hurt.
+
+    A drop is for good, so a swap that wins the window but loses rest of
+    season (add's ROS over replacement below the drop's) is left out.
+    ``fills``: the positions whose empty seats the swap fills, with how
+    many seat-nights -- where the gain actually comes from."""
+    from src.inseason.evaluate import ros_over_replacement
     end = sim.dates[-1]
     pool = {**fas.active}
+
     def top(pos=None, n=per_pos):
         c = [p for p, e in pool.items() if p in ctx.lines and (pos is None or pos in e)
              and fas.available_from.get(p, start) <= end]
         return sorted(c, key=lambda p: -ctx.scorer.per_game.get(p, 0.0))[:n]
     adds = set(top(n=per_pos))
-    for pos in members(summary["thin"]):
+    for pos in members(summary["thin"] + summary.get("stacked", [])):
         adds |= set(top(pos))
-    drops: list[int | None] = [p for p in roster if out_until.get(p, "") <= start
+    # dropping a player in an IR spot frees an IR spot, not one a healthy
+    # add can go into -- so only players in active / bench spots are drops
+    ir = set(ir or ())
+    drops: list[int | None] = [p for p in roster if p not in ir
+                               and out_until.get(p, "") <= start
                                and drop_protection(ctx, p, start) is None]
-    # an open roster spot (active + bench, IR doesn't count): add, no drop
+    # an open roster spot (active + bench, IR doesn't count): add, no drop.
+    # Without the IR-spot list, a hurt player is assumed to be in one.
     size = sum(n for k, n in ctx.league.roster_slots.items() if k not in ("IR", "IR+"))
-    if sum(1 for p in roster if out_until.get(p, "") <= start) < size:
+    # a player back from injury but still in an IR spot needs an active
+    # spot too (Yahoo blocks adds until he's activated)
+    in_spots = (sum(1 for p in roster if p not in ir or out_until.get(p, "") <= start) if ir
+                else sum(1 for p in roster if out_until.get(p, "") <= start))
+    if ir and in_spots > size:
+        return []                          # make room for him first: activate()
+    if in_spots < size:
         drops.append(None)
+    ros_memo: dict[int, float] = {}
+
+    def ros(p):
+        if p not in ros_memo:
+            ros_memo[p] = ros_over_replacement(ctx, p, start)
+        return ros_memo[p]
+    before = composition(sim, roster, out_until)["positions"]
     out = []
     for d in drops:
         for a in adds:
@@ -233,18 +290,54 @@ def free_agent_fixes(ctx, sim: _Sim, roster: dict[int, set[str]],
             gain = sim.total(after, nights) - sim.total(roster, nights)
             if gain <= 0.05:
                 continue
+            ros_delta = ros(a) - (ros(d) if d else 0.0)
+            if d and ros_delta < 0:
+                continue
+            now = composition(sim, after, out_until)["positions"]
+            fills = [(LABEL[g], before[g]["empty"] - now[g]["empty"]) for g in before
+                     if g in now and now[g]["empty"] < before[g]["empty"]]
             out.append({"drop": _who(ctx, d, roster[d]) if d else None,
                         "add": _who(ctx, a, pool[a]),
-                        "gain": gain, "waiver_until": fas.available_from.get(a),
-                        "fills": [LABEL[g] for g in summary["thin"]
-                                  if pool[a] & members([g])],
+                        "gain": gain, "ros_delta": ros_delta,
+                        "waiver_until": fas.available_from.get(a),
+                        "thin": any(pool[a] & members([g]) for g in summary["thin"]),
+                        "fills": [lab for lab, _ in sorted(fills, key=lambda x: -x[1])],
+                        "filled": dict(fills),             # seat-nights per position
                         "frees": [LABEL[g] for g in summary["crowded"]
                                   if d and roster[d] & members([g])]})
-    # one line per add (his best drop), fixes first
+    # one line per add (his best drop), thin fixes first; no drop more than
+    # ``per_drop`` times, so the list shows more than one way out
     best: dict[int, dict] = {}
     for f in sorted(out, key=lambda f: -f["gain"]):
         best.setdefault(f["add"]["id"], f)
-    return sorted(best.values(), key=lambda f: (not f["fills"], -f["gain"]))[:limit]
+    picked, per = [], {}
+    for f in sorted(best.values(), key=lambda f: (not f["thin"], -f["gain"])):
+        k = f["drop"]["id"] if f["drop"] else None
+        if per.get(k, 0) < per_drop:
+            per[k] = per.get(k, 0) + 1
+            picked.append(f)
+    return picked[:limit]
+
+
+def activate(ctx, sim: _Sim, roster: dict[int, set[str]], back: list[int],
+             out_until: dict[int, str], start: str, ir: set[int],
+             limit: int = 3) -> list[dict]:
+    """A player back from injury but still in an IR spot, with the roster
+    full: to activate him someone else goes -- or he does. The cheapest
+    drops by lineup loss over the window (he plays in every option but
+    his own drop), protected holds never."""
+    out = []
+    for b in back:
+        cands = [p for p in roster if p not in ir or p == b]
+        opts = []
+        for d in cands:
+            if d != b and (out_until.get(d, "") > start or drop_protection(ctx, d, start)):
+                continue
+            after = {p: e for p, e in roster.items() if p != d}
+            opts.append({"back": _who(ctx, b, roster[b]), "drop": _who(ctx, d, roster[d]),
+                         "loss": sim.total(roster) - sim.total(after)})
+        out += sorted(opts, key=lambda o: o["loss"])[:limit]
+    return out
 
 
 def trade_fixes(ctx, rosters: dict[int, dict[int, set[str]]], names: dict[int, str],
@@ -310,7 +403,8 @@ def trade_fixes(ctx, rosters: dict[int, dict[int, set[str]]], names: dict[int, s
 
 def build_report(ctx, league: dict | None, team: int | None, start: str,
                  days: int, my_roster: dict[int, set[str]] | None = None,
-                 fas: PlayerList | None = None, market=None) -> dict:
+                 fas: PlayerList | None = None, market=None,
+                 ir: set[int] | None = None) -> dict:
     """The build check for ``team`` (None = yours). ``league``: the stored
     league_rosters.json (None if not pulled: no league baseline, no trades;
     ``my_roster`` is used instead)."""
@@ -327,10 +421,15 @@ def build_report(ctx, league: dict | None, team: int | None, start: str,
     names: dict[int, str] = {}
     out_until: dict[int, str] = {}
     me = None
+    ir_slot: set[int] = set(ir or ())     # players sitting in an IR / IR+ spot
     if league:
+        from src.inseason.roster import parse_list
+        from src.inseason.teams import _roster_text
         me = int(league["my_team_id"])
         for tid, t in league["teams"].items():
             rosters[int(tid)], ou = trade_roster(ctx, t["players"], start)
+            if int(tid) == me:
+                ir_slot |= set(parse_list(ctx, _roster_text(t["players"])).inactive)
             out_until.update(ou)
             names[int(tid)] = t.get("name") or f"Team {tid}"
     else:
@@ -354,19 +453,29 @@ def build_report(ctx, league: dict | None, team: int | None, start: str,
                           "benched": sum(r["benched"] for r in rows) / len(rows),
                           "per_seat": sum(r["per_seat"] for r in rows) / len(rows)}
     summaries = {tid: judge(c, avg, ctx.icfg) for tid, c in comps.items()}
+    s_me = summaries[team]
+    s_me["stacked_pairs"] = {LABEL[g]: v for g, v in
+                             same_nights(ctx, sim, rosters[team], s_me["stacked"]).items()}
     out = {"team": {"id": team, "name": names[team], "mine": team == me},
            "start": start, "min_days": int(ctx.icfg.get("build_min_days", 14)),
            "dates": dates, "slots": slots, **comps[team], "summary": summaries[team],
            "league": [{"id": tid, "name": names[tid], "mine": tid == me,
                        "thin": [LABEL[g] for g in s["thin"]],
-                       "crowded": [LABEL[g] for g in s["crowded"]]}
+                       "crowded": [LABEL[g] for g in s["crowded"]],
+                       "stacked": [LABEL[g] for g in s["stacked"]]}
                       for tid, s in sorted(summaries.items(), key=lambda kv: names[kv[0]].lower())]
            if league else [],
-           "free_agent_fixes": [], "trade_fixes": []}
+           "free_agent_fixes": [], "trade_fixes": [], "back_on_ir": [], "activate": []}
     if team == me:
         if fas is not None:
             out["free_agent_fixes"] = free_agent_fixes(
-                ctx, sim, rosters[me], fas, start, summaries[me], out_until)
+                ctx, sim, rosters[me], fas, start, summaries[me], out_until, ir=ir_slot)
+        # back from injury but still in an IR spot: Yahoo won't allow an add
+        # until he's activated, and activating him takes an active spot
+        back = [p for p in sorted(ir_slot) if p in rosters[me] and out_until.get(p, "") <= start]
+        out["back_on_ir"] = [_who(ctx, p, rosters[me][p]) for p in back]
+        if back and not out["free_agent_fixes"]:
+            out["activate"] = activate(ctx, sim, rosters[me], back, out_until, start, ir_slot)
         if league:
             out["trade_fixes"] = trade_fixes(ctx, rosters, names, summaries, me,
                                              start, out_until, market=market)

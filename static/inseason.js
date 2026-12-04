@@ -261,24 +261,38 @@
   }
   const pctOf = (x) => (x == null ? "" : `${Math.round(100 * x)}%`);
   const verdictCell = (v) => (v === "ok" ? '<span class="muted">ok</span>'
-    : `<span class="flag${v === "thin" ? "" : " ok"}">${v}</span>`);
+    : `<span class="flag${v === "thin" ? "" : " ok"}"${v === "stacked"
+      ? ' title="benched on some nights and empty on others: players whose teams play the same nights"' : ""}>${v}</span>`);
   function drawBuild(r) {
     const s = r.summary, mine = r.team.mine, days = r.dates.length;
     const pos = Object.entries(r.positions).map(([p, x]) => ({ pos: p, ...x }));
     const fa = r.free_agent_fixes || [], tr = r.trade_fixes || [];
     const who = (p) => `<button type="button" class="plink" data-pid="${p.id}">${esc(p.name)}</button>
       <span class="muted">(${esc(p.team)}, ${esc(p.elig.join(","))})</span>`;
-    const tags = (f) => [...f.fills.map((x) => `fills ${x}`), ...f.frees.map((x) => `frees ${x}`)].join(", ");
+    const tags = (f) => [...f.fills.map((x) => `fills ${x}${f.filled?.[x] ? ` (${f.filled[x]} empty seat-nights)` : ""}`),
+      ...f.frees.map((x) => `frees ${x}`)].join(", ");
+    const pairs = Object.entries(s.stacked_pairs || {}).flatMap(([g, ps]) => ps.map((p) =>
+      `${esc(p.players.join(" + "))} ${p.team ? `(both ${esc(p.team)})` : ""} share ${p.shared} nights at ${esc(g)}`));
     $("build-out").innerHTML = `
-      <p class="${s.thin.length || s.crowded.length ? "" : "muted"}"><b>${esc(s.text)}</b></p>
+      <p class="${s.thin.length || s.crowded.length || s.stacked?.length ? "" : "muted"}"><b>${esc(s.text)}</b></p>
+      ${pairs.length ? `<p class="muted">Same nights: ${pairs.join("; ")}. Swapping one for a player on another schedule fills the empty nights.</p>` : ""}
       <p class="muted">${md(r.dates[0])} – ${md(r.dates[days - 1])} (${days} days; the build always looks at least ${r.min_days} days ahead, from tomorrow). Brackets: league average.</p>
       <div class="scroll"><table id="build-table"></table></div>
       ${mine ? `
         <h4>Free agent fixes <span class="muted">(gain over the next ${days} days)</span></h4>
+        ${(r.back_on_ir || []).length ? `<p class="flag">${r.back_on_ir.map((p) => esc(p.name)).join(", ")}
+          ${r.back_on_ir.length > 1 ? "are" : "is"} back but still in an IR spot: Yahoo blocks adds until
+          ${r.back_on_ir.length > 1 ? "they're" : "he's"} activated, and that takes an active spot.
+          Dropping ${r.back_on_ir.length > 1 ? "one of them" : "him"} frees nothing for an add.</p>
+          ${(r.activate || []).length ? `<ul class="steps">${r.activate.map((o) => `<li>${o.drop.id === o.back.id
+            ? `Drop ${who(o.drop)} himself` : `Activate ${esc(o.back.name)}, drop ${who(o.drop)}`}
+            <b class="${o.loss > 0.05 ? "neg" : "muted"}">${o.loss > 0.05 ? "−" + num(o.loss, 1) : "no loss"}</b></li>`).join("")}</ul>` : ""}` : ""}
         <ul class="steps">${fa.length ? fa.map((f) => `<li>${f.drop ? `Drop ${who(f.drop)} →` : "Open spot:"} add <b>${who(f.add)}</b>
             <b class="pos">+${num(f.gain, 1)}</b>${tags(f) ? ` <span class="muted">${esc(tags(f))}</span>` : ""}
+            ${f.drop ? ` <span class="muted" title="rest of season over replacement, add minus drop (a drop is for good)">ROS ${signed(f.ros_delta, 1)}</span>` : ""}
             ${f.waiver_until ? ` <span class="flag">W until ${md(f.waiver_until)}</span>` : ""}</li>`).join("")
-          : "<li>No free agent swap helps the lineup (holds aren't dropped).</li>"}</ul>
+          : `<li>${(r.back_on_ir || []).length ? "Activate first: adds open up once the roster is legal."
+            : "No free agent swap helps the lineup (holds aren't dropped)."}</li>`}</ul>
         ${r.league.length ? `
         <h4>Trade fixes <span class="muted">(rest of season through the playoffs, both teams)</span></h4>
         <ul class="steps">${tr.length ? tr.map((t) => `<li>Give ${who(t.give)} → get <b>${who(t.get)}</b>
@@ -310,6 +324,8 @@
           fmt: (t) => esc(t.thin.join(", ")) || '<span class="muted">-</span>' },
         { key: "crowded", label: "Crowded", left: true, sort: (t) => t.crowded.join(","),
           fmt: (t) => esc(t.crowded.join(", ")) || '<span class="muted">-</span>' },
+        { key: "stacked", label: "Stacked", left: true, sort: (t) => (t.stacked || []).join(","),
+          fmt: (t) => esc((t.stacked || []).join(", ")) || '<span class="muted">-</span>' },
       ], r.league);
     }
   }

@@ -8,7 +8,8 @@ Two sources, both refreshed by the in-season ingest:
    get the strength (skaters per side, goalies excluded), then:
      - 5-on-5 lines: forwards ranked by 5v5 ice time; the top unassigned
        forward plus the two forwards he shared the most 5v5 ice with form a
-       line, repeated -> F1..F4 (ordered by the line's 5v5 time). Defence
+       line, repeated -> F1..F4 (ordered by the line's two biggest 5v5
+       times, so one early exit doesn't sink a line). Defence
        the same in pairs -> D1..D3.
      - power-play units: the same on power-play seconds (his side has more
        skaters), five at a time -> PP1, PP2 (a unit needs >= 20 s).
@@ -179,7 +180,10 @@ def game_units(shifts: list[dict], positions: dict[int, str]) -> dict[int, dict]
         f_lines = [g for g in lines if g and positions.get(g[0], "C") != "D"]
         d_pairs = [g for g in lines if g and positions.get(g[0]) == "D"]
         for prefix, groups in (("F", f_lines), ("D", d_pairs)):
-            groups.sort(key=lambda g: -sum(sorted((es[p] for p in g), reverse=True)[:2]))  # top two: one early exit (Bratt Dec 1) mustn't sink a line
+            # rank by the unit's top-two 5v5 times, not the sum: one player
+            # leaving early (Bratt's 343 s on Dec 1) used to sink his whole
+            # line -- Hischier "F4" -- below a true fourth line
+            groups.sort(key=lambda g: -sum(sorted((es[p] for p in g), reverse=True)[:2]))
             for i, g in enumerate(groups):
                 for p in g:
                     out[p]["line"] = f"{prefix}{i + 1}"
