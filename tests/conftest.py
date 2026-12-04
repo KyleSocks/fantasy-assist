@@ -16,6 +16,8 @@ def _no_app_settings(monkeypatch, tmp_path):
     import src.inseason.teams as teams
     monkeypatch.setattr(st, "SETTINGS_PATH", tmp_path / "settings.yaml")
     monkeypatch.setattr(teams, "INJURY_RETURNS_PATH", tmp_path / "injury_returns.json")
+    import src.inseason.model as model
+    monkeypatch.setattr(model, "TEAM_OVERRIDES_PATH", tmp_path / "team_overrides.json")
 
 
 @pytest.fixture(autouse=True)

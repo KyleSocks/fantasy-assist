@@ -302,3 +302,34 @@ def test_nicknames_and_initials_match_on_team_and_surname(ctx):  # noqa: F811
         assert set(parse_list(ctx, f"{name} | AAA | LW\n").active) == {1}, name
     assert parse_list(ctx, "Bob Ovechkin | AAA | LW\n").missing == ["Bob Ovechkin"]
     assert parse_list(ctx, "A. Ovechkin | CCC | LW\n").missing == ["A. Ovechkin"]
+
+
+def test_holdout_with_your_team_and_return_date_is_an_addable_free_agent(db):  # noqa: F811
+    """Edvinsson (Dec 2026): no games this season and no team in the NHL
+    roster feed, so no Line -- his Yahoo row went unmatched, silently. Set
+    his team and the model builds him from his projection; set a return
+    date and the OUT free agent is addable from that date, like a waiver."""
+    import sqlite3
+
+    from src.inseason.evaluate import build_context
+    from src.inseason.model import set_team_override
+    from src.inseason.teams import set_injury_return
+    from tests.test_inseason import ICFG, POINTS, PRIORS
+    conn = sqlite3.connect(db)
+    conn.execute("INSERT INTO players (player_id, full_name, position) VALUES (9, 'Simon Edvinsson', 'D')")
+    conn.commit()
+    text = "Simon Edvinsson | AAA | D | OUT  # IR-NR\n"
+    ctx = build_context(db, POINTS, priors=PRIORS, icfg=ICFG)
+    assert 9 not in ctx.lines and parse_list(ctx, text).missing == ["Simon Edvinsson"]
+    set_team_override(9, "aaa")
+    ctx = build_context(db, POINTS, priors=PRIORS, icfg=ICFG)
+    assert ctx.lines[9].team == "AAA"
+    pl = parse_list(ctx, text)
+    assert 9 in pl.inactive and 9 not in pl.active        # still OUT: no date yet
+    set_injury_return(9, "2026-11-03")
+    pl = parse_list(ctx, text)
+    assert pl.active == {9: {"D"}} and pl.available_from == {9: "2026-11-03"}
+    # the feed lists him with a team: that wins
+    conn.execute("UPDATE players SET current_team_abbrev='BBB' WHERE player_id=9")
+    conn.commit()
+    assert build_context(db, POINTS, priors=PRIORS, icfg=ICFG).lines[9].team == "BBB"

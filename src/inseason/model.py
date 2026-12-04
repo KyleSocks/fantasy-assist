@@ -15,13 +15,15 @@ or generates (goals / shots for), each regressed to the league mean.
 """
 from __future__ import annotations
 
+import json
+import os
 import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
 
-from src.paths import CONFIG_DIR
+from src.paths import CONFIG_DIR, DATA_DIR
 
 INSEASON_CONFIG_PATH = CONFIG_DIR / "inseason.yaml"
 INSEASON_INGEST_COMMAND = "uv run python -m src.inseason.ingest"
@@ -277,11 +279,46 @@ def load_recent(conn) -> dict[int, dict]:
     return out
 
 
+TEAM_OVERRIDES_PATH = Path(os.environ.get("TEAM_OVERRIDES_PATH",
+                                          DATA_DIR / "team_overrides.json"))
+
+
+def team_overrides() -> dict[int, str]:
+    """Teams you set yourself for players the NHL roster feed doesn't list
+    yet: {pid: "DET"} (a holdout about to sign, a call-up). Used only while
+    the feed has no team for him; it wins as soon as it does."""
+    try:
+        with open(TEAM_OVERRIDES_PATH) as f:
+            return {int(k): str(v).upper() for k, v in (json.load(f) or {}).items()}
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def set_team_override(pid: int, team: str | None) -> dict[int, str]:
+    cur = team_overrides()
+    if team:
+        cur[pid] = team.upper()
+    else:
+        cur.pop(pid, None)
+    TEAM_OVERRIDES_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp = TEAM_OVERRIDES_PATH.with_suffix(".tmp")
+    with open(tmp, "w") as f:
+        json.dump({str(k): v for k, v in sorted(cur.items())}, f, indent=1)
+    os.replace(tmp, TEAM_OVERRIDES_PATH)
+    return cur
+
+
 def build_lines(conn, season_id: int, priors: dict[int, dict], cfg: dict,
                 ) -> dict[int, Line]:
-    """Blended Line for every rostered player and every player with stats."""
+    """Blended Line for every rostered player and every player with stats,
+    plus players with no NHL team in the feed whose team you set
+    (team_overrides)."""
     skaters, goalies = load_current(conn, season_id)
     players = load_players(conn)
+    for pid, team in team_overrides().items():
+        name, pos, cur = players.get(pid, (None, None, None))
+        if name and not cur:
+            players[pid] = (name, pos, team)
     team_gp = team_games_played(skaters)
     team_total = season_team_games(conn, season_id)
     sk_fb = _skater_fallback(skaters)

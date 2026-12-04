@@ -56,3 +56,22 @@ def put_injury_return(body: InjuryReturnIn) -> dict:
     ins._CACHE.clear()
     ins._FA_CACHE.clear()
     return {"player_id": body.player_id, "date": cur.get(body.player_id)}
+
+
+class TeamOverrideIn(BaseModel):
+    player_id: int
+    team: str | None = None      # None / "" = clear it
+
+
+@ins.router.put("/team-override")
+def put_team_override(body: TeamOverrideIn) -> dict:
+    """His NHL team while the roster feed has none (a holdout who just
+    signed, a call-up): gives him a schedule and a value right away."""
+    from src.inseason.model import set_team_override
+    team = (body.team or "").strip().upper() or None
+    if team and (len(team) != 3 or not team.isalpha()):
+        raise HTTPException(400, "team: a 3-letter NHL abbreviation, e.g. DET")
+    cur = set_team_override(body.player_id, team)
+    ins._CACHE.clear()
+    ins._FA_CACHE.clear()
+    return {"player_id": body.player_id, "team": cur.get(body.player_id)}
