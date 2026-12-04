@@ -100,8 +100,12 @@ def parse_list(ctx: Context, text: str) -> PlayerList:
     IR / OUT / NA players go to ``inactive`` (kept with their positions, so
     they can be listed -- but they never enter lineups, plans or streams);
     "W <date>" records when a waiver player can be added; the "# ..."
-    comment (Yahoo's injury tag) is kept in ``tags``.
+    comment (Yahoo's injury tag) is kept in ``tags``. An OUT free agent
+    with a return date you set (teams.injury_returns) is active from that
+    date instead, via ``available_from``.
     """
+    from .teams import injury_returns
+    returns = injury_returns()
     pl = PlayerList()
     for raw in text.splitlines():
         body, _, comment = raw.partition("#")
@@ -122,6 +126,12 @@ def parse_list(ctx: Context, text: str) -> PlayerList:
         if comment.strip():
             pl.tags[pid] = comment.strip()
         status = parts[3].split() if len(parts) > 3 else []
+        if status and status[0].upper() == "OUT" and pid in returns:
+            # an injured / holdout free agent you've dated yourself (player
+            # card): addable from that date, like a waiver claim
+            pl.available_from[pid] = returns[pid]
+            pl.active[pid] = elig
+            continue
         if status and status[0].upper() in INACTIVE_MARKERS:
             pl.inactive[pid] = elig
             pl.inactive_kind[pid] = "IR" if status[0].upper().startswith("IR") else "OUT"
