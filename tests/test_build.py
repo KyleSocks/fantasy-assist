@@ -59,7 +59,9 @@ def test_judge_thin_crowded_malformed():
     s = judge(comp, avg, {})
     assert s["thin"] == ["D"] and s["crowded"] == ["C", "G"] and s["malformed"]
     assert "Move a C for a D" in s["text"]
-    assert comp["positions"]["LW"]["verdict"] == "ok"
+    # LW is just inside both thin and crowded -- but empty AND benched more
+    # than the league at once: its players' teams play the same nights
+    assert comp["positions"]["LW"]["verdict"] == "stacked" and s["stacked"] == ["LW"]
     assert comp["positions"]["D"]["league_empty_rate"] == 0.35
     # balanced: nothing flagged
     s = judge({"nights": 10, "positions": {"C": _pos(2, 6, 1, 1.4)}},
@@ -149,3 +151,50 @@ def test_build_window_skips_tonight_and_has_a_floor(db, tmp_path, monkeypatch): 
     r = c.get(f"/api/inseason/build?league=t&start={today}&days=5").json()
     assert r["dates"][0] == (today + datetime.timedelta(days=1)).isoformat()
     assert len(r["dates"]) == 14
+
+
+def test_same_nights_pairs_players_who_play_together():
+    """Two C on one team play the same nights: the cause of a stacked C.
+    A third on another schedule pairs with neither."""
+    from types import SimpleNamespace as NS
+
+    from src.inseason.build import same_nights
+    D = ["d1", "d2", "d3", "d4"]
+    games = {1: {D[0]: 1, D[2]: 1}, 2: {D[0]: 1, D[2]: 1}, 3: {D[1]: 1, D[3]: 1}}
+    sim = NS(games=lambda p: games[p])
+    ctx = NS(lines={1: NS(name="Barkov", team="FLA"), 2: NS(name="Bennett", team="FLA"),
+                    3: NS(name="Hischier", team="NJD")})
+    out = same_nights(ctx, sim, {1: {"C"}, 2: {"C"}, 3: {"C"}}, ["C"])
+    assert out == {"C": [{"players": ["Barkov", "Bennett"], "team": "FLA", "shared": 2}]}
+
+
+def test_free_agent_fixes_keep_rest_of_season_and_vary_the_drop(monkeypatch):
+    """One C seat, one D seat. My C (1) plays D1 only, my D (2) D2 only; four
+    free-agent C (11-14) play both nights. Every swap wins the window, but:
+    a drop is for good, so an add worth less rest of season than the drop
+    (13) is left out; and no drop shows more than per_drop times."""
+    from types import SimpleNamespace as NS
+
+    from src.inseason import build, evaluate
+    from src.inseason.build import free_agent_fixes
+    gv = {1: {D1: 1.0}, 2: {D2: 1.0}, **{p: {D1: 2.0, D2: 2.0} for p in (11, 12, 13, 14)}}
+
+    class Sim(FakeSim):
+        def total(self, roster, nights=None):
+            return sum(self.night(roster, d)[0] for d in self.dates)
+    sim = Sim(gv, {"C": 1, "D": 1})
+    names = {1: "Mine C", 2: "Mine D", 11: "A", 12: "B", 13: "Cheap", 14: "D"}
+    ctx = NS(lines={p: NS(name=n, team="T") for p, n in names.items()},
+             scorer=NS(per_game={11: 4.0, 12: 3.9, 13: 3.8, 14: 3.7}),
+             league=NS(roster_slots={"C": 1, "D": 1}))
+    ros = {1: 0.0, 2: 0.0, 11: 5.0, 12: 4.0, 13: -1.0, 14: 3.0}
+    monkeypatch.setattr(build, "drop_protection", lambda c, p, s: None)
+    monkeypatch.setattr(evaluate, "ros_over_replacement", lambda c, p, s: ros[p])
+    fas = NS(active={p: {"C"} for p in (11, 12, 13, 14)}, available_from={})
+    summ = {"thin": [], "crowded": [], "stacked": []}
+    out = free_agent_fixes(ctx, sim, {1: {"C"}, 2: {"D"}}, fas, D1, summ, {}, per_drop=2)
+    assert "Cheap" not in [f["add"]["name"] for f in out]
+    drops = [f["drop"]["name"] for f in out]
+    assert all(drops.count(d) <= 2 for d in drops)
+    assert out[0]["fills"] == ["C"] and out[0]["filled"] == {"C": 1}
+    assert out[0]["ros_delta"] == 5.0
