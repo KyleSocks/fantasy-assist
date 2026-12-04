@@ -111,6 +111,11 @@ def trade_roster(ctx: Context, players: list[dict], start: str,
         if pid in mine:                       # your own estimate
             out_until[pid] = max(mine[pid], start)
             continue
+        if not pl.tags.get(pid) and (ctx.lines[pid].gp or 0) > 0:
+            # in an IR spot but Yahoo has dropped his injury tag: he's healthy
+            # and waiting to be activated (was: "IR" -> 3 more weeks, every day)
+            out_until[pid] = start
+            continue
         wk = injury_weeks(ctx, pl.tags.get(pid), pl.inactive_kind.get(pid))
         out_until[pid] = (d0 + datetime.timedelta(days=round(wk * 7))).isoformat()
     return {**pl.active, **pl.inactive}, out_until
