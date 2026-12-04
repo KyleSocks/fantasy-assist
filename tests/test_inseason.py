@@ -478,7 +478,9 @@ def test_hold_verdict_weighs_rest_of_season(ctx, monkeypatch):
     monkeypatch.setattr(evaluate, "ros_over_replacement", lambda c, p, s: 0.15 * repl * 50)
     assert hold_check(ctx, 1, "2026-11-01", 4)["verdict"] == "HOLD"
     monkeypatch.setitem(ctx.scorer.per_game, 1, repl * 1.30)
-    monkeypatch.setattr(evaluate, "ros_over_replacement", lambda c, p, s: -3.6)
+    monkeypatch.setattr(evaluate, "ros_over_replacement", lambda c, p, s: -0.026 * repl * 50)
+    assert hold_check(ctx, 1, "2026-11-01", 4)["verdict"] == "HOLD"     # -2.6%: noise
+    monkeypatch.setattr(evaluate, "ros_over_replacement", lambda c, p, s: -0.20 * repl * 50)
     assert hold_check(ctx, 1, "2026-11-01", 4)["verdict"] == "BORDERLINE"
     # a few weeks left: one light stretch can't turn a HOLD
     monkeypatch.setattr(type(ctx), "avg_team_games", lambda self, a, b: 8.0)

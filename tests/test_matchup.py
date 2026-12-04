@@ -113,3 +113,19 @@ def test_matchup_endpoint(world, monkeypatch):  # noqa: F811
     other = c.get("/api/inseason/matchup?league=main&start=2026-11-02&team=2").json()
     assert other["you"]["name"] == "Others" and other["adds"] == []
     assert c.get("/api/inseason/matchup?league=main&team=7").status_code == 404
+
+
+# Dec 2026 league page: single-quoted attributes and a bare & in data-target
+HOME_2026 = """<ul class="List"><li class='Linkable Listitem No-p ' data-linkable='true' data-target='/hockey/19725/matchup?week=10&mid1=5&mid2=9'>
+<div class='Grid-u-1-4 Phone-grid-u-1-3'><div class='Ta-end Pend-lg Phone-ta-c Phone-no-p'>
+  <div class='Fz-lg '>105.90</div>  <div class='F-shade Italic F-negative '>270.70</div></div></div>
+<div class='Grid-u-1-13 Ta-c Va-mid'><span>vs</span></div>
+<div class='Pstart-lg Ta-start Phone-ta-c Phone-no-p'>
+  <div class='Fz-lg '>61.55</div>  <div class='F-shade Italic F-negative '>189.02</div></div>
+</li></ul>"""
+
+
+def test_parse_matchups_single_quotes_and_bare_ampersand():
+    m = yp.parse_matchups(HOME_2026)
+    assert m == {"week": 10, "matchups": [{"week": 10, "teams": [5, 9],
+                 "score": [105.9, 61.55], "yahoo_proj": [270.7, 189.02]}]}

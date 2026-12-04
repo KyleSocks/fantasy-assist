@@ -534,10 +534,11 @@ def hold_check(ctx: Context, pid: int, start: str, days: int) -> dict:
         verdict = "DROP CANDIDATE"
     else:
         verdict = "BORDERLINE"
-    # ... but not when the rest of his season is worth less than a free
-    # agent's (schedule, playoff games): that's a real slip -- as long as
+    # ... but not when the rest of his season is clearly worth less than a
+    # free agent's (by more than the margin: one fewer playoff game, Chabot's
+    # 9 vs the league's 9.9, is noise, not a slip) -- as long as
     # enough season is left that one light week can't decide it
-    if verdict == "HOLD" and ros_vr < 0 and ctx.avg_team_games(
+    if verdict == "HOLD" and ros_share < -margin and ctx.avg_team_games(
             start, ctx.fantasy_end()) >= ctx.icfg.get("ros_min_games", 20):
         verdict = "BORDERLINE"
     # cold shooting / saving: his numbers should come back, so not a drop
