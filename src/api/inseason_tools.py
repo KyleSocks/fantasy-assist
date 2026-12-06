@@ -71,3 +71,25 @@ def get_build(start: DateStr = None, days: Annotated[int, Query(ge=3, le=60)] = 
         _BUILD_CACHE.clear()
     _BUILD_CACHE[key] = out
     return out
+
+
+@ins.router.get("/value-diff")
+def get_value_diff(name: Annotated[str, Query(min_length=2, max_length=60)],
+                   league: LeagueName = None,
+                   since: Annotated[str | None, Query(pattern=r"^\d{4}-\d{2}-\d{2}$")] = None) -> dict:
+    """Why a player's value moved: his numbers in the snapshot from
+    ``since`` (default: the oldest kept) vs the newest."""
+    from src.inseason import value_history as vh
+    ctx = ins._ctx(league)
+    folder = ins._dir(ctx)
+    days = vh.days(folder)
+    if len(days) < 2:
+        raise HTTPException(400, "need two days of snapshots (one is saved per Refresh)")
+    old = since if since in days else next((d for d in days if since and d >= since), days[0])
+    a, b = vh.load(folder, old), vh.load(folder, days[-1])
+    q = name.lower()
+    hits = [(p, x["name"]) for p, x in b["players"].items() if q in x["name"].lower()]
+    if not hits:
+        raise HTTPException(404, f"no player matching '{name}'")
+    return {"days": days, "players": [{"id": int(p), "name": n, **vh.diff(a, b, p)}
+                                      for p, n in hits[:5]]}
