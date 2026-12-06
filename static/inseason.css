@@ -338,3 +338,41 @@ dialog#set-dlg::backdrop { background: var(--shade); }
 .wi-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .wi-preset { min-height: 32px; padding: 3px 10px; font-size: 13px; }
 .wi-result { margin: 10px 0 0; line-height: 1.5; }
+
+/* ── week ahead ─────────────────────────────────────────────────────── */
+.wk-controls { display: flex; gap: 12px; align-items: center; margin: 4px 0 10px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--r-sm); overflow: hidden; }
+.seg-btn { border: 0; background: var(--sheet); color: inherit; padding: 6px 12px; font: inherit; cursor: pointer; }
+.seg-btn + .seg-btn { border-left: 1px solid var(--line); }
+.seg-btn.active { background: var(--raised); font-weight: 700; }
+.wk-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin-bottom: 10px; }
+.wk-chip { padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--sheet); }
+.wk-chip b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
+.wk-chip span { color: var(--muted); font-size: 13px; }
+.wk-chip.warn { border-left: 4px solid var(--neg); }
+.wk-nights { list-style: none; margin: 0 0 8px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 120px), 1fr)); gap: 6px; }
+.wk-nights li { padding: 8px 10px; background: var(--sheet); border: 1px solid var(--line); border-radius: var(--r-sm); font-size: 13px; display: grid; gap: 3px; }
+.wk-nights li.off { border-color: var(--pos); }
+.wk-bar { height: 6px; border-radius: 3px; background: var(--raised); overflow: hidden; }
+.wk-bar span { display: block; height: 100%; background: var(--muted); }
+.wk-nights li.off .wk-bar span { background: var(--pos); }
+.wk-grid { border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 12.5px; min-width: 100%; }
+.wk-grid th, .wk-grid td { padding: 4px 5px; border-bottom: 1px solid var(--line); text-align: center; white-space: nowrap; }
+.wk-grid thead th { font-weight: 600; font-size: 12px; }
+.wk-grid tbody th { position: sticky; left: 0; z-index: 1; background: var(--sheet); text-align: left; font-weight: 600; }
+.wk-grid tbody th .muted { display: block; font-weight: 400; font-size: 11px; }
+.wk-grid tr.wk-sep th, .wk-grid tr.wk-sep td { border-top: 2px solid var(--line); }
+.wk-grid td small { display: block; font-size: 10.5px; color: var(--muted); }
+.wk-grid td.wk-n { color: var(--muted); }
+.wk-grid td.wk-n b { color: var(--fg, inherit); }
+.wk-grid .wk-off { box-shadow: inset 0 0 0 9999px color-mix(in srgb, var(--pos) 7%, transparent); }
+.wk-grid thead th.wk-off { color: var(--pos); }
+.wk-grid td.e1 { background: color-mix(in srgb, var(--neg) 28%, transparent); }
+.wk-grid td.e2 { background: color-mix(in srgb, var(--neg) 13%, transparent); }
+.wk-grid td.e4 { background: color-mix(in srgb, var(--pos) 14%, transparent); }
+.wk-grid td.e5 { background: color-mix(in srgb, var(--pos) 30%, transparent); }
+.wk-grid td.wk-start { font-weight: 700; }
+.wk-grid td.wk-bench { opacity: .5; }
+.wk-grid td.wk-out { color: var(--muted); text-decoration: line-through; }
+.wk-grid td.wk-none { color: var(--muted); }
+.wk-b2b { color: var(--neg) !important; }

@@ -52,6 +52,7 @@
     <button type="button" class="tab" data-tab="league">League</button>
     <button type="button" class="tab" data-tab="moves">Moves</button>
     <button type="button" class="tab" data-tab="recap">Recap</button>
+    <button type="button" class="tab" data-tab="week">Week ahead</button>
     <button type="button" class="tab" data-tab="schedule">Schedule</button>
     <button type="button" class="tab" data-tab="lists">Lists</button>
   </nav>
@@ -307,6 +308,35 @@
       <div id="recap-body" class="recap"></div>
     </section>
 
+    <section id="tab-week" class="panel" hidden>
+      <div class="lede"><h2 id="wk-title">Week ahead</h2>
+        <p class="muted">Your lineup and every NHL team over the fantasy week. Cells are tinted by how easy the
+          opponent is (green: leaky defence, red: stingy); highlighted columns are off-nights.</p></div>
+      <div class="wk-controls">
+        <div class="seg" role="group" aria-label="Week">
+          <button type="button" class="seg-btn" data-week="this">This week</button>
+          <button type="button" class="seg-btn" data-week="next">Next week</button>
+        </div>
+      </div>
+      <div id="wk-summary" class="wk-summary"></div>
+      <div id="wk-nights"></div>
+      <div class="section-head"><h3>Your roster</h3></div>
+      <p class="muted">Bold: in your best lineup that night. Dimmed: on the bench. Number: his projected points.</p>
+      <div class="scroll"><table id="wk-mine" class="wk-grid"></table></div>
+      <div class="section-head"><h3>Adds for this week</h3></div>
+      <p class="muted">Free agents by what they'd add to your lineup this week, filling seats that would sit
+        empty. Before an add you'd drop or bench someone; the Roster tab's fixes weigh that.</p>
+      <div class="scroll"><table id="wk-adds"></table></div>
+      <div class="section-head"><h3>Every team's week</h3>
+        <label class="field compact"><span>Fit for</span><select id="wk-fit">
+          <option value="any">Any open seat</option><option value="C">C</option>
+          <option value="LW/RW">LW/RW</option><option value="D">D</option><option value="G">G</option>
+        </select></label></div>
+      <p class="muted">Fit: that team's games on nights your lineup has an empty seat there -- where a stream
+        actually plays. B2B: back-to-backs.</p>
+      <div class="scroll"><table id="wk-teams" class="wk-grid"></table></div>
+    </section>
+
     <section id="tab-schedule" class="panel" hidden>
       <div class="lede"><h2>NHL schedule</h2>
         <p class="muted">Games per team over the window. Off-nights are light NHL nights, when your
@@ -369,6 +399,7 @@
   <script src="/static/inseason-moves.js"></script>
   <script src="/static/inseason-matchup.js"></script>
   <script src="/static/inseason-recap.js"></script>
+  <script src="/static/inseason-week.js"></script>
   <script src="/static/inseason-compare.js"></script>
   <script src="/static/inseason-player.js"></script>
   <script src="/static/inseason-settings.js"></script>

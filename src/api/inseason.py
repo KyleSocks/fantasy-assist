@@ -644,3 +644,4 @@ from src.api import inseason_recap  # noqa: E402,F401
 from src.api import inseason_settings  # noqa: E402,F401
 from src.api import inseason_injuries  # noqa: E402,F401
 from src.api import inseason_tools  # noqa: E402,F401
+from src.api import inseason_week  # noqa: E402,F401
