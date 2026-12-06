@@ -4,6 +4,10 @@ import os
 
 os.environ["FA_ALLOWED_HOSTS"] = ",".join(
     filter(None, [os.environ.get("FA_ALLOWED_HOSTS", ""), "testserver"]))
+# tests monkeypatch functions between requests that the response cache
+# can't see; tests/test_response_cache.py turns it back on
+os.environ["FA_RESPONSE_CACHE"] = "0"
+os.environ["FA_WARM"] = "0"
 
 import pytest  # noqa: E402
 
