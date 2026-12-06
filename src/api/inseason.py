@@ -627,6 +627,13 @@ def refresh(league: LeagueName = None, force: bool = False,
         _REFRESH_LOCK.release()
     from src.api import response_cache
     response_cache.poke()           # re-build every page's answers now
+    try:                            # today's values, for /value-diff
+        from src.inseason import value_history
+        c = _ctx(league)
+        value_history.save(c, _dir(c))
+    except Exception as e:          # never fail or change a Refresh over the log
+        import logging
+        logging.getLogger(__name__).warning("value history not saved: %s", e)
     if strict and out.get("yahoo_error"):
         return JSONResponse(out, status_code=502)
     return out
