@@ -625,6 +625,8 @@ def refresh(league: LeagueName = None, force: bool = False,
         out = _refresh(league, force)
     finally:
         _REFRESH_LOCK.release()
+    from src.api import response_cache
+    response_cache.poke()           # re-build every page's answers now
     if strict and out.get("yahoo_error"):
         return JSONResponse(out, status_code=502)
     return out
