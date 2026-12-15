@@ -44,7 +44,7 @@
     const t = p.trend || {}, per = p.position === "G" ? "start" : "game";
     if (t.per_game == null) return [`Last ${p.trend_days} days`, "–", `${t.games || 0} ${per}s: too few to read`];
     return [`Last ${p.trend_days} days`, `${num(t.per_game)} <span class="${cls(t.diff)}">${trendTxt(t.pct, t.diff)}</span>`,
-      `${t.games} ${per}s, vs ${num(t.base)} blend`];
+      `${t.games} ${per}s, vs ${num(t.base)} projected`];
   }
 
   function summary(p) {
@@ -52,7 +52,7 @@
     const tiles = [
       ["Preseason", num(f.prior), `${u} / game`],
       ["This season", num(f.observed), f.vs_prior_pct == null ? `${u} / game` : `${pct(f.vs_prior_pct)} vs preseason`],
-      ["Blend", num(f.blended), `${u} / game played`],
+      ["Projection", num(f.blended), `${u} / game played`],
       p.position !== "G" && f.avail === 1
         ? ["Games", `${p.gp}`, "played; counted for every team game"]
         : ["Plays", f.avail == null ? "–" : `${Math.round(f.avail * 100)}%`, "of team games"],
@@ -75,8 +75,10 @@
       ${deployment(p)}${p.position !== "G" ? '<div id="pd-whatif" class="pd-whatif"></div>' : ""}${luckBlock(p)}${advBlock(p)}${inputs(p)}
       <h3>Per ${p.position === "G" ? "start" : "game"}</h3>
       <div class="scroll"><table class="pd-stats"><thead><tr><th class="l"></th>${keys.map((k) => `<th>${LABELS[k]}</th>`).join("")}</tr></thead>
-        <tbody>${[["Preseason", p.prior], ["This season", p.observed], ["Blend", p.blended]].map(([l, d]) =>
-          `<tr><td class="l">${l}</td>${keys.map((k) => `<td>${stat(k, (d || {})[k])}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+        <tbody>${[["Preseason", p.prior], ["This season", p.observed], ["Blend", p.blend_raw],
+            ["Projection", p.blended]].filter(([, d]) => d).map(([l, d]) =>
+          `<tr${l === "Projection" ? ' class="pd-proj"' : ""}><td class="l">${l}</td>${keys.map((k) => `<td>${stat(k, (d || {})[k])}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
+      ${p.blend_raw ? '<p class="muted pd-note">Blend: preseason and this season weighted by games played. Projection: the blend after the adjustments above (shooting %, assists luck, ice time).</p>' : ""}`;
   }
 
   // Line, PP unit and linemates from the last games' shift charts, and
@@ -317,6 +319,13 @@
       rows.push(`At 5v5 with him on the ice (${Math.round(x.minutes)} tracked minutes): his team gets <b>${pc(x.xgf_pct)}</b>
         of the expected goals (${Number(x.xgf60).toFixed(2)} for, ${Number(x.xga60).toFixed(2)} against a 60),
         and goals have gone ${x.gf}–${x.ga}.`);
+    }
+    const pt = i.prior_toi;
+    if (pt) {
+      const f = (x) => `${x >= 1 ? "+" : "−"}${Math.round(Math.abs(x - 1) * 100)}%`;
+      rows.push(`Preseason projection assumed even strength <b>${mmss(pt.prior_ev)}</b>${pt.prior_pp ? `, PP <b>${mmss(pt.prior_pp)}</b>` : ""} a game;
+        this season he's at ${mmss(pt.season_ev)}${pt.prior_pp ? ` and ${mmss(pt.season_pp)}` : ""} (${f(pt.ev)}${pt.prior_pp ? `, PP ${f(pt.pp)}` : ""}),
+        so the preseason side of the blend is put on this season's ice time first.`);
     }
     const d = i.deploy;
     if (d) {

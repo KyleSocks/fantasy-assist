@@ -30,14 +30,52 @@ def test_goals_are_shots_times_blended_shooting_pct(tmp_path):
     """Shots: (3.0 x 15 + 50) / (15 + 20) = 2.7143 a game. Shooting %:
     projected .3 / 3.0 = 10%; (0.10 x 375 + 10) / (375 + 50) = 11.18%.
     Goals = 2.7143 x .11176 = .3034 a game -- blending goals directly
-    ((.3 x 40 + 10) / 60) would give .3667, mostly from a 20% shooting run."""
-    cfg = load_inseason_config()
+    ((.3 x 40 + 10) / 60) would give .3667, mostly from a 20% shooting run.
+    (Prior left at its own ice time here; see the rescale test below.)"""
+    cfg = _no_rescale(load_inseason_config())
     ln = build_lines(_db(tmp_path), 20262027, PRIOR, cfg)[1]
     assert ln.blended["shots"] == pytest.approx(95 / 35)
     assert ln.blended["goals"] == pytest.approx(95 / 35 * 47.5 / 425)
     cfg2 = {k: v for k, v in cfg.items() if k != "skater_sh_pct_k_shots"}
     assert build_lines(_db(tmp_path / "x"), 20262027, PRIOR, cfg2)[1].blended["goals"] == \
         pytest.approx((0.3 * 40 + 10) / 60)
+
+
+def _no_rescale(cfg):
+    return dict(cfg, deployment=dict(cfg.get("deployment") or {}, rescale_prior=False))
+
+
+def test_prior_rescaled_to_season_ice_time(tmp_path):
+    """Prior projected at 1000 s EV, 100 s PP; Sniper plays 900 s EV and
+    120 s PP a game. Factors: EV .9, PP 1.2, total 1020 / 1100. PP share of
+    prior points .15 / .6 = .25, so goals and assists x (.25 x 1.2 + .75 x .9)
+    = .975; shots x 1020/1100. The prior row and the plain blend keep the
+    unscaled projection; shooting % comes from it too (skill, not minutes)."""
+    prior = {1: dict(PRIOR[1], pp_toi_pg=100)}
+    ln = build_lines(_db(tmp_path), 20262027, prior, load_inseason_config())[1]
+    pt = ln.extra["prior_toi"]
+    assert (pt["ev"], pt["pp"], pt["toi"]) == pytest.approx((0.9, 1.2, 1020 / 1100))
+    sp = pt["prior_scaled"]
+    assert sp["assists"] == pytest.approx(0.3 * 0.975)
+    assert sp["pp_points"] == pytest.approx(0.15 * 1.2)
+    assert sp["shots"] == pytest.approx(3.0 * 1020 / 1100)
+    assert sp["hits"] == pytest.approx(0.3)
+    assert ln.prior["shots"] == pytest.approx(3.0)
+    shots = (sp["shots"] * 15 + 50) / 35
+    assert ln.blended["shots"] == pytest.approx(shots)
+    assert ln.blended["goals"] == pytest.approx(shots * 47.5 / 425)
+    assert ln.blended["assists"] == pytest.approx((sp["assists"] * 30 + 5) / 50)
+
+
+def test_plain_blend_sits_between_prior_and_season(tmp_path):
+    """extra["blend_raw"]: every stat between the preseason and season rows,
+    whatever the projection does with goals (shots x shooting %)."""
+    ln = build_lines(_db(tmp_path), 20262027, PRIOR, load_inseason_config())[1]
+    raw = ln.extra["blend_raw"]
+    for s, v in raw.items():
+        lo, hi = sorted((ln.prior.get(s, 0.0), ln.observed.get(s, 0.0)))
+        assert lo - 1e-9 <= v <= hi + 1e-9, s
+    assert raw["goals"] == pytest.approx((0.3 * 40 + 10) / 60)
 
 
 def test_unprojected_skater_uses_league_shooting_pct(tmp_path):

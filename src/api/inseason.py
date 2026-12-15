@@ -283,7 +283,10 @@ def _projection_inputs(ctx, pid: int, start: str) -> dict:
                  "onice_xg": ln.extra.get("onice_xg"), "stars": ln.extra.get("stars") or [],
                  "star_cut": None, "gsax": ln.extra.get("gsax"),
                  "wins": ln.extra.get("wins"), "starts_recent": ln.extra.get("starts_recent"),
-                 "trend": ln.extra.get("trend")}
+                 "trend": ln.extra.get("trend"), "prior_toi": None}
+    pt = ln.extra.get("prior_toi")
+    if pt and (abs(pt["ev"] - 1) >= 0.03 or abs(pt["pp"] - 1) >= 0.03):
+        out["prior_toi"] = pt
     on = ln.extra.get("onice")
     if on:
         out["onice"] = {**on, "value_delta": ctx.scorer.value_stats(
@@ -316,6 +319,7 @@ def get_player(player_id: int, league: LeagueName = None,
     h.update(trend=trend(ctx, ln), trend_days=ctx.icfg.get("trend_days", 21))
     h.update(name=ln.name, team=ln.team, position=ln.position, gp=ln.gp,
              prior=ln.prior, observed=ln.observed, blended=ln.blended,
+             blend_raw=ln.extra.get("blend_raw"),
              start_share=ln.start_share if ln.is_goalie else None,
              toi_pg_prior=ln.toi_pg_prior, toi_pg_obs=ln.toi_pg_obs,
              as_of=ctx.as_of, league=ctx.league.name,

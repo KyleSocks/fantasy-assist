@@ -31,6 +31,9 @@ deployment:
   last_game_weight: 2     # the last game's PP time counts as this many games
   min_factor: 0.6
   max_factor: 1.6
+  # Put the preseason prior on this season's ice time before blending it
+  # (the prior was projected at his preseason minutes), within [min, max].
+  rescale_prior: true
 # Goalies: on the second night of a back-to-back the usual starter starts
 # this fraction as often as usual; the rest goes to his partner(s).
 goalie_b2b_starter_factor: 0.5
