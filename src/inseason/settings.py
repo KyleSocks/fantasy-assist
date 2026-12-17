@@ -78,6 +78,8 @@ GROUPS = [
         F("deployment.last_game_weight", "Last game's PP time", "counts as this many games", "float", 0, 10, 0.5),
         F("deployment.min_factor", "Ice-time factor floor", "lowest scaling for less ice time", "float", 0.1, 1, 0.05),
         F("deployment.max_factor", "Ice-time factor cap", "highest scaling for more ice time", "float", 1, 3, 0.05),
+        F("deployment.rescale_prior", "Prior on this season's ice time",
+          "on: the preseason projection is scaled to this season's minutes before blending", "bool"),
         F("advanced.onice_sh_pct_k_shots.F", "On-ice SH% K (forwards)",
           "on-ice shots of his linemates' baseline mixed in; bigger = more of the gap is luck", "int", 0, 10000),
         F("advanced.onice_sh_pct_k_shots.D", "On-ice SH% K (defence)", "same for defencemen", "int", 0, 10000),

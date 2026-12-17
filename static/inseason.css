@@ -127,6 +127,8 @@ dialog#player-dlg::backdrop { background: var(--shade); }
 .pd-tiles b span { font-family: var(--body); font-size: 13px; font-weight: 600; }
 .pd-stats { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .pd-stats th, .pd-stats td { padding: 5px 8px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.pd-stats tr.pd-proj td { font-weight: 600; }
+.pd-note { font-size: 0.85em; margin: 4px 0 0; }
 .pd-stats th { color: var(--muted); font-weight: 600; font-size: 12px; }
 .pd-stats .l { text-align: left; }
 .pd-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--muted); font-size: 12px; }

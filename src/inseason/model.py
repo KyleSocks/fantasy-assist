@@ -51,6 +51,50 @@ def blend(prior_rate: float, total: float, games: float, k: float) -> float:
     return (prior_rate * k + total) / (k + games)
 
 
+def scale_for_toi(rates: dict[str, float], f_pp: float, f_ev: float,
+                  f_toi: float) -> dict[str, float]:
+    """Skater per-game rates moved to other ice time (a new dict).
+
+      pp_points            x f_pp
+      goals and assists    PP share (his pp_points share of his points)
+                           x f_pp, the rest x f_ev
+      shots                x f_toi (total EV + PP time)
+      hits, blocks, ...    unchanged (role on the ice, not minutes)
+
+    Used by deploy.py (season -> expected ice time from here on) and by
+    build_lines (preseason prior -> this season's ice time)."""
+    out = dict(rates)
+    pts = out.get("goals", 0.0) + out.get("assists", 0.0)
+    pp_share = min(out.get("pp_points", 0.0) / pts, 1.0) if pts > 0 else 0.0
+    m = pp_share * f_pp + (1 - pp_share) * f_ev
+    for s in ("goals", "assists"):
+        if s in out:
+            out[s] = out[s] * m
+    if "pp_points" in out:
+        out["pp_points"] *= f_pp
+    if "shots" in out:
+        out["shots"] *= f_toi
+    return out
+
+
+def prior_toi_factors(prior_ev: float | None, prior_pp: float | None,
+                      season_ev: float, season_pp: float,
+                      lo: float, hi: float) -> dict[str, float] | None:
+    """Factors that move a preseason prior (projected at prior_ev / prior_pp
+    seconds a game) to this season's ice time, clamped to [lo, hi]; None when
+    the prior has no ice time to compare."""
+    if not prior_ev or prior_ev <= 0:
+        return None
+    clamp = lambda x: max(lo, min(hi, x))  # noqa: E731
+    f_ev = clamp(season_ev / prior_ev) if season_ev > 0 else 1.0
+    f_pp = (clamp(season_pp / prior_pp) if prior_pp and prior_pp > 0
+            and season_pp > 0 else 1.0)
+    tot_prior = prior_ev + (prior_pp or 0.0)
+    tot_season = season_ev + season_pp
+    f_toi = clamp(tot_season / tot_prior) if tot_season > 0 else 1.0
+    return {"ev": f_ev, "pp": f_pp, "toi": f_toi}
+
+
 @dataclass
 class Line:
     """One player's in-season state. Rates are per game (skaters) or per
@@ -229,6 +273,7 @@ def priors_from_projections(projs) -> dict[int, dict]:
             out[p.player_id] = {
                 "pg": {s: (getattr(p, s, 0.0) or 0.0) / p.gp for s in SKATER_STATS},
                 "toi_pg": p.toi_per_gp,
+                "pp_toi_pg": ((p.terms or {}).get("toi") or {}).get("pp_pg"),
                 # projected gp = season games x share of them he plays
                 "gp_share": min(p.gp / float(
                     (p.terms or {}).get("season_games") or 82), 1.0)}
@@ -386,7 +431,30 @@ def build_lines(conn, season_id: int, priors: dict[int, dict], cfg: dict,
         prior = pr["pg"] if has_proj else sk_fb
         obs = {s: ((cur_s or {}).get(s) or 0) / gp if gp else 0.0
                for s in SKATER_STATS}
-        bl = {s: blend(prior.get(s, 0.0), ((cur_s or {}).get(s) or 0), gp,
+        # The plain per-stat blend of the two rows the player page shows
+        # (preseason, this season): always between them. Kept for display
+        # only; everything below and in evaluate.py moves bl from here.
+        raw = {s: blend(prior.get(s, 0.0), ((cur_s or {}).get(s) or 0), gp,
+                        kg.get(s, 40))
+               for s in SKATER_STATS}
+        # The prior was projected at his preseason ice time; this season's
+        # rates were earned at this season's. Put the prior on this season's
+        # ice time before blending so the blend is all on one footing --
+        # deploy.py then scales it by expected / season ice time, which is
+        # only right if the whole blend is at season ice time. Part of the
+        # deployment model, so off when there's no deployment config.
+        bprior, toi_scale = prior, None
+        dcfg = cfg.get("deployment") or {}
+        if has_proj and gp and dcfg and dcfg.get("rescale_prior", True):
+            toi_scale = prior_toi_factors(
+                (pr or {}).get("toi_pg"), (pr or {}).get("pp_toi_pg"),
+                ((cur_s or {}).get("toi_sec") or 0) / gp,
+                ((cur_s or {}).get("pp_toi_sec") or 0) / gp,
+                float(dcfg.get("min_factor", 0.6)), float(dcfg.get("max_factor", 1.6)))
+            if toi_scale:
+                bprior = scale_for_toi(prior, toi_scale["pp"], toi_scale["ev"],
+                                       toi_scale["toi"])
+        bl = {s: blend(bprior.get(s, 0.0), ((cur_s or {}).get(s) or 0), gp,
                        kg.get(s, 40))
               for s in SKATER_STATS}
         kss = cfg.get("skater_sh_pct_k_shots")
@@ -432,4 +500,12 @@ def build_lines(conn, season_id: int, priors: dict[int, dict], cfg: dict,
                           play_share_obs=ps_obs)
         if sh_info:
             lines[pid].extra["sh_pct"] = sh_info
+        lines[pid].extra["blend_raw"] = raw
+        if toi_scale:
+            lines[pid].extra["prior_toi"] = {
+                **toi_scale, "prior_ev": (pr or {}).get("toi_pg"),
+                "prior_pp": (pr or {}).get("pp_toi_pg"),
+                "season_ev": ((cur_s or {}).get("toi_sec") or 0) / gp,
+                "season_pp": ((cur_s or {}).get("pp_toi_sec") or 0) / gp,
+                "prior_scaled": {s: bprior.get(s, 0.0) for s in SKATER_STATS}}
     return lines

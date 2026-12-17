@@ -26,7 +26,7 @@ in each stat is kept in Line.extra["deploy"] for the player page.
 """
 from __future__ import annotations
 
-from .model import Line
+from .model import Line, scale_for_toi
 
 
 def _clamp(x: float, lo: float, hi: float) -> float:
@@ -70,12 +70,7 @@ def adjust(line: Line, f: dict) -> dict[str, float]:
     """Scale ``line.blended`` in place; returns the change per stat."""
     b = line.blended
     before = dict(b)
-    pts = b["goals"] + b["assists"]
-    pp_share = min(b["pp_points"] / pts, 1.0) if pts > 0 else 0.0
-    for s in ("goals", "assists"):
-        b[s] = b[s] * (pp_share * f["pp"] + (1 - pp_share) * f["ev"])
-    b["pp_points"] *= f["pp"]
-    b["shots"] *= f["toi"]
+    b.update(scale_for_toi(b, f["pp"], f["ev"], f["toi"]))
     return {s: b[s] - before[s] for s in ("goals", "assists", "pp_points", "shots")}
 
 
