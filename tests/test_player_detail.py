@@ -13,26 +13,31 @@ class _Log:
     def __init__(self):
         self.urls = []
 
-    def get_paged(self, base, report, season):
-        self.urls.append(base)
-        if "skater/summary" in base:
-            return [{"gameId": 2, "gameDate": "2026-11-04", "opponentTeamAbbrev": "BBB",
-                     "homeRoad": "R", "goals": 1, "assists": 2, "shots": 5,
-                     "ppPoints": 1, "shPoints": 0, "timeOnIcePerGame": 1132.0},
-                    {"gameId": 1, "gameDate": "2026-10-20T00:00:00", "homeRoad": "H",
-                     "opponentTeamAbbrev": "CCC", "goals": 0, "assists": 1, "shots": 2}]
-        if "skater/realtime" in base:
-            return [{"gameId": 2, "hits": 3, "blockedShots": 1}]
-        return [{"gameId": 9, "gameDate": "2026-11-01", "opponentTeamAbbrev": "CCC",
-                 "homeRoad": "H", "gamesStarted": 1, "wins": 1, "saves": 27,
-                 "shotsAgainst": 30, "goalsAgainst": 3, "shutouts": 0}]
+    def get_json(self, url):
+        self.urls.append(url)
+        if "/boxscore" in url:
+            if "/2/" not in url:
+                return {"gameState": "OFF", "playerByGameStats": {}}
+            return {"gameState": "OFF", "playerByGameStats": {"homeTeam": {
+                "forwards": [{"playerId": 1, "hits": 3, "blockedShots": 1}]}}}
+        if "/player/1/" in url:
+            return {"gameLog": [
+                {"gameId": 2, "gameDate": "2026-11-04", "opponentAbbrev": "BBB",
+                 "homeRoadFlag": "R", "goals": 1, "assists": 2, "shots": 5,
+                 "powerPlayPoints": 1, "shorthandedPoints": 0, "toi": "18:52"},
+                {"gameId": 1, "gameDate": "2026-10-20", "homeRoadFlag": "H",
+                 "opponentAbbrev": "CCC", "goals": 0, "assists": 1, "shots": 2}]}
+        return {"gameLog": [
+            {"gameId": 9, "gameDate": "2026-11-01", "opponentAbbrev": "CCC",
+             "homeRoadFlag": "H", "gamesStarted": 1, "decision": "W",
+             "shotsAgainst": 30, "goalsAgainst": 3, "shutouts": 0}]}
 
 
-def test_fetch_games_merges_reports_oldest_first():
+def test_fetch_games_merges_log_and_boxscores_oldest_first():
     f = _Log()
     games = fetch_games(f, 1, 20262027, goalie=False)
-    assert all("isGame=true" in u and "gameTypeId=2 and playerId=1 and seasonId="
-               in u for u in f.urls)
+    assert any("api-web.nhle.com/v1/player/1/game-log/20262027/2" in u
+               for u in f.urls)
     assert [(g["date"], g["opp"], g["home"]) for g in games] == [
         ("2026-10-20", "CCC", True), ("2026-11-04", "BBB", False)]
     assert games[1]["stats"] == {"goals": 1, "assists": 2, "shots": 5,
@@ -40,13 +45,14 @@ def test_fetch_games_merges_reports_oldest_first():
                                  "blocks": 1}
     # ice time that game (seconds); missing -> None
     assert games[1]["toi"] == 1132.0 and games[0]["toi"] is None
-    # no realtime row for game 1 -> hits / blocks 0, missing fields 0
+    # not in game 1's boxscore -> hits / blocks 0, missing fields 0
     assert games[0]["stats"]["hits"] == 0 and games[0]["stats"]["pp_points"] == 0
 
 
 def test_goalie_log_and_save_pct():
     g = fetch_games(_Log(), 6, 20262027, goalie=True)[0]
     assert g["stats"]["saves"] == 27 and g["stats"]["games_started"] == 1
+    assert g["stats"]["wins"] == 1
     assert scoring_stats(g["stats"], True)["save_pct"] == pytest.approx(0.9)
 
 
