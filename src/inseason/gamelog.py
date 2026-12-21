@@ -1,58 +1,86 @@
 """Game-by-game stats for one player this season, and weekly totals.
 
-Fetched on demand from the NHL stats API's per-game reports (the same
-reports as the season ingest, with ``isGame=true`` and a playerId filter):
-skater summary (G, A, SOG, PPP, SHP) + realtime (hits, blocks), or goalie
-summary. Regular season only.
+Fetched on demand from api-web: the player's game log
+(/v1/player/{id}/game-log/{season}/2) gives G, A, SOG, PPP, SHP and TOI
+(goalies: starts, decision, SA, GA, shutouts); hits and blocks come from
+each game's boxscore. Regular season only.
+
+The stats REST per-game reports used before stopped accepting a playerId
+filter in Dec 2026 (400 "Unsupported request (GAME_OR_PLAYER_ID)").
 """
 from __future__ import annotations
 
 import datetime
 
-_BASE = "https://api.nhle.com/stats/rest/en"
+LOG_URL = "https://api-web.nhle.com/v1/player/{pid}/game-log/{season}/2"
+BOX_URL = "https://api-web.nhle.com/v1/gamecenter/{gid}/boxscore"
 
 SKATER_FIELDS = {"goals": "goals", "assists": "assists", "shots": "shots",
-                 "pp_points": "ppPoints", "sh_points": "shPoints"}
+                 "pp_points": "powerPlayPoints",
+                 "sh_points": "shorthandedPoints"}
 REALTIME_FIELDS = {"hits": "hits", "blocks": "blockedShots"}
-GOALIE_FIELDS = {"games_started": "gamesStarted", "wins": "wins",
-                 "saves": "saves", "shots_against": "shotsAgainst",
-                 "goals_against": "goalsAgainst", "shutouts": "shutouts"}
+GOALIE_FIELDS = ("games_started", "wins", "saves", "shots_against",
+                 "goals_against", "shutouts")
+
+# Finished games never change: gameId -> {playerId: {hits, blocks}}.
+_BOX_CACHE: dict[int, dict[int, dict]] = {}
 
 
-def _url(report: str, pid: int) -> str:
-    return (f"{_BASE}/{report}?isAggregate=false&isGame=true"
-            f"&cayenneExp=gameTypeId=2 and playerId={int(pid)} and seasonId=")
+def _toi_sec(toi) -> float | None:
+    if not toi or ":" not in str(toi):
+        return None
+    m, s = str(toi).split(":", 1)
+    return float(int(m) * 60 + int(s))
 
 
 def _game(row: dict) -> dict:
-    toi = row.get("timeOnIcePerGame")          # seconds; per game = that game
     return {"game_id": row.get("gameId"),
             "date": str(row.get("gameDate") or "")[:10],
-            "opp": row.get("opponentTeamAbbrev"),
-            "home": row.get("homeRoad") == "H",
-            "toi": float(toi) if toi is not None else None}
+            "opp": row.get("opponentAbbrev"),
+            "home": row.get("homeRoadFlag") == "H",
+            "toi": _toi_sec(row.get("toi"))}
+
+
+def _box_lines(fetcher, gid: int) -> dict[int, dict]:
+    if gid in _BOX_CACHE:
+        return _BOX_CACHE[gid]
+    try:
+        box = fetcher.get_json(BOX_URL.format(gid=gid))
+    except Exception:                       # chart still draws without them
+        return {}
+    out: dict[int, dict] = {}
+    for side in (box.get("playerByGameStats") or {}).values():
+        for group in ("forwards", "defense"):
+            for p in side.get(group) or []:
+                out[p.get("playerId")] = {
+                    k: float(p.get(f) or 0) for k, f in REALTIME_FIELDS.items()}
+    if box.get("gameState") in ("OFF", "FINAL"):
+        _BOX_CACHE[gid] = out
+    return out
+
+
+def _goalie_stats(r: dict) -> dict[str, float]:
+    sa = float(r.get("shotsAgainst") or 0)
+    ga = float(r.get("goalsAgainst") or 0)
+    return {"games_started": float(r.get("gamesStarted") or 0),
+            "wins": 1.0 if r.get("decision") == "W" else 0.0,
+            "saves": sa - ga, "shots_against": sa, "goals_against": ga,
+            "shutouts": float(r.get("shutouts") or 0)}
 
 
 def fetch_games(fetcher, pid: int, season: int, goalie: bool) -> list[dict]:
-    """[{game_id, date, opp, home, stats: {...}}] oldest first."""
-    if goalie:
-        rows = fetcher.get_paged(_url("goalie/summary", pid),
-                                 f"log_goalie_{pid}", season)
-        games = [dict(_game(r), stats={k: float(r.get(f) or 0)
-                                       for k, f in GOALIE_FIELDS.items()})
-                 for r in rows]
-    else:
-        rows = fetcher.get_paged(_url("skater/summary", pid),
-                                 f"log_skater_{pid}", season)
-        rt = {r.get("gameId"): r for r in fetcher.get_paged(
-            _url("skater/realtime", pid), f"log_realtime_{pid}", season)}
-        games = []
-        for r in rows:
+    """[{game_id, date, opp, home, toi, stats: {...}}] oldest first."""
+    body = fetcher.get_json(LOG_URL.format(pid=int(pid), season=season))
+    rows = (body or {}).get("gameLog") or []
+    games = []
+    for r in rows:
+        if goalie:
+            stats = _goalie_stats(r)
+        else:
             stats = {k: float(r.get(f) or 0) for k, f in SKATER_FIELDS.items()}
-            extra = rt.get(r.get("gameId"), {})
-            stats.update({k: float(extra.get(f) or 0)
-                          for k, f in REALTIME_FIELDS.items()})
-            games.append(dict(_game(r), stats=stats))
+            extra = _box_lines(fetcher, r.get("gameId")).get(int(pid), {})
+            stats.update({k: float(extra.get(k) or 0) for k in REALTIME_FIELDS})
+        games.append(dict(_game(r), stats=stats))
     return sorted((g for g in games if g["date"]), key=lambda g: g["date"])
 
 

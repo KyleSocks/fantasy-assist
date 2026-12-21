@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import datetime
+import json
 import sqlite3
 import time
 from pathlib import Path
 from typing import Any, Optional
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 import httpx
 from pydantic import BaseModel, ConfigDict
@@ -84,6 +86,56 @@ class GoalieSummary(_Row):
     teamAbbrevs: Optional[str] = None
 
 
+# ── Stats REST query shape ───────────────────────────────────────────
+#
+# Since Dec 2026 api.nhle.com/stats/rest rejects anything but the query
+# shape nhl.com's own stats pages send (400 "Unsupported request (...)"):
+#   * isAggregate / isGame present, sort a JSON list of {property, direction}
+#     (a bare ``sort=playerId`` -> SORT)
+#   * the season as a range, ``seasonId<=X and seasonId>=X``
+#     (``seasonId=X`` -> SEASON, no season at all -> MISSING_RANGE)
+#   * cayenneExp clauses in sorted order (else CANONICAL_ORDER)
+#   * a gameDate range without any seasonId clause (both -> SEASON_AND_DATE)
+#   * no playerId / gameId filter on the per-game reports
+#     (GAME_OR_PLAYER_ID) -- per-player game logs use api-web instead.
+# Call sites keep their old "...seasonId=" URLs; this rewrites them.
+
+_SORT_BY_PLAYER = json.dumps([{"property": "playerId", "direction": "ASC"}],
+                             separators=(",", ":"))
+
+
+def _canonical_cayenne(expr: str) -> str:
+    clauses: list[str] = []
+    for c in (c.strip() for c in expr.split(" and ")):
+        if not c:
+            continue
+        if c.startswith("seasonId="):
+            sid = c[len("seasonId="):]
+            clauses += [f"seasonId<={sid}", f"seasonId>={sid}"]
+        else:
+            clauses.append(c)
+    if any(c.startswith("gameDate") for c in clauses):
+        clauses = [c for c in clauses if not c.startswith("seasonId")]
+    return " and ".join(sorted(clauses))
+
+
+def stats_url(url: str, start: int, limit: int) -> str:
+    """Rewrite a stats REST URL into the shape the API accepts, paged."""
+    parts = urlsplit(url)
+    params = dict(parse_qsl(parts.query, keep_blank_values=True))
+    params.setdefault("isAggregate", "false")
+    params.setdefault("isGame", "false")
+    params["sort"] = _SORT_BY_PLAYER
+    params["start"] = str(start)
+    params["limit"] = str(limit)
+    if "cayenneExp" in params:
+        params["cayenneExp"] = _canonical_cayenne(params["cayenneExp"])
+    order = ["isAggregate", "isGame", "sort", "start", "limit"]
+    keys = order + [k for k in params if k not in order]
+    query = urlencode([(k, params[k]) for k in keys], quote_via=quote)
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, query, ""))
+
+
 # ── HTTP layer with per-(report, season) cache ───────────────────────
 
 class Fetcher:
@@ -107,12 +159,10 @@ class Fetcher:
         key = (report, season)
         if key in self._cache:
             return self._cache[key]
-        sep = "&" if "?" in base_url else "?"
         rows: list[dict] = []
         start = 0
         while True:
-            url = (f"{base_url}{season}{sep}start={start}"
-                   f"&limit={PAGE_LIMIT}&sort=playerId")
+            url = stats_url(f"{base_url}{season}", start, PAGE_LIMIT)
             resp = net.get(self._client, url)
             body = resp.json()
             page = body.get("data", []) if isinstance(body, dict) else body
